@@ -39,3 +39,8 @@ private func sample<V: View>(_ v: V) -> String {
 @Test @MainActor func zzCIDiagnosticLevels() {
     print("CIDIAG levels card=\(RenderLevels.card) finished=\(RenderLevels.finished) pill=\(RenderLevels.pill) tol=\(RenderLevels.rowTolerance)")
 }
+
+@Test @MainActor func zzCIDiagnosticFlipped() {
+    let view = NSHostingView(rootView: Color.red.frame(width: 50, height: 50))
+    print("CIDIAG NSHostingView.isFlipped=\(view.isFlipped)")
+}

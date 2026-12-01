@@ -262,6 +262,19 @@ private final class Screen {
             open = next
         }
         done.append(contentsOf: open)
+        // A row-wide patch (a card, a row of the tab) takes its colour from inside it (the middle of three spots just inside its left edge), not
+        // from the first row that began it: on a 1x screen that row can be the card's partly covered top edge, a darker grey than
+        // the card. (Small patches, buttons, keep the colour they began with.)
+        for i in done.indices where done[i].maxX - done[i].minX + 1 >= 540 * Int(scale) {
+            let box = done[i]
+            let x = min(box.minX + 6 * Int(scale), width - 1)
+            let spots = [0.25, 0.5, 0.75].map { fraction -> (Int, Int, Int) in
+                let y = min(box.top + Int(Double(box.bottom - box.top) * fraction), height - 1)
+                let p = data + y * stride + x * samples
+                return (Int(p[0]), Int(p[1]), Int(p[2]))
+            }.sorted { $0.0 + $0.1 + $0.2 < $1.0 + $1.1 + $1.2 }
+            (done[i].r, done[i].g, done[i].b) = spots[1]
+        }
         return done.map {
             Patch(rect: CGRect(x: CGFloat($0.minX) / scale, y: CGFloat($0.top) / scale, width: CGFloat($0.maxX - $0.minX + 1) / scale,
                                height: CGFloat($0.bottom - $0.top + 1) / scale),
@@ -328,7 +341,9 @@ private final class Screen {
 
     /// A real click (mouse down, mouse up) at a point of the view.
     func click(_ point: CGPoint) {
-        let location = view.convert(point, to: nil)
+        // (A hosting view is not flipped on every macOS: say where the point is in the view's own coordinates either way.)
+        let own = view.isFlipped ? point : CGPoint(x: point.x, y: view.bounds.height - point.y)
+        let location = view.convert(own, to: nil)
         for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
             let event = NSEvent.mouseEvent(with: type, location: location, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
                                            windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
@@ -1180,7 +1195,7 @@ private func sendTenKinds(to rig: Rig) {
     let roomy = CGSize(width: 556, height: 900)
     let screen = Screen(AgentsTab(controller: rig.controller, now: rig.clock.now), size: roomy)
     let rows = screen.patches().cards                                // newest first: thirty, bidi, the 20,000 characters, short
-    #expect(rows.count == 4)
+    try #require(rows.count == 4, "rows: \(rows.count)")
     #expect(rows.allSatisfy { $0.rect.width == roomy.width }, "no row is wider than the tab")
     let heights = rows.map(\.rect.height)
     // The box is as tall as the command up to six lines, then scrolls: a 20,000-character command makes a row exactly as tall as a

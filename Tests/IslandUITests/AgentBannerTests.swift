@@ -267,7 +267,9 @@ private final class Screen {
 
     /// A real click (mouse down, mouse up) at a point of the view.
     func click(_ point: CGPoint) {
-        let location = view.convert(point, to: nil)
+        // (A hosting view is not flipped on every macOS: say where the point is in the view's own coordinates either way.)
+        let own = view.isFlipped ? point : CGPoint(x: point.x, y: view.bounds.height - point.y)
+        let location = view.convert(own, to: nil)
         for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
             let event = NSEvent.mouseEvent(with: type, location: location, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
                                            windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!

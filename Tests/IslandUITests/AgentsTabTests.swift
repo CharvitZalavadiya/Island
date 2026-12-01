@@ -350,6 +350,9 @@ private final class Screen {
 
     /// A real click (mouse down, mouse up) at a point of the view.
     func click(_ point: CGPoint) {
+        // One short turn of the run loop first: on macOS 15 a button that has just appeared (a new view identity) only takes clicks
+        // after the hosting view has had one, which the layout passes of `settle` do not give it.
+        RunLoop.current.run(mode: .default, before: Date(timeIntervalSinceNow: 0.03))
         // (A hosting view is not flipped on every macOS: say where the point is in the view's own coordinates either way.)
         let own = view.isFlipped ? point : CGPoint(x: point.x, y: view.bounds.height - point.y)
         let location = view.convert(own, to: nil)

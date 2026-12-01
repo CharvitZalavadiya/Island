@@ -319,11 +319,6 @@ private extension Array where Element == Patch {
     var commandBoxes: [Patch] { filter { $0.isGrey && abs($0.level - 0.06) < 0.025 && $0.rect.height >= 40 && $0.rect.width >= 150 } }
 }
 
-/// TEMPORARY CI DIAGNOSTIC
-private func ciDescribe(_ patches: [Patch]) -> String {
-    patches.filter { $0.rect.width > 100 }.map { "[\(Int($0.rect.minX)),\(Int($0.rect.minY)) \(Int($0.rect.width))x\(Int($0.rect.height)) L=\(String(format: "%.3f", Double($0.level)))\($0.isGrey ? "" : " rgb=\(String(format: "%.2f,%.2f,%.2f", Double($0.red), Double($0.green), Double($0.blue)))")]" }.joined(separator: " ")
-}
-
 /// `items[index]`, or a failed expectation (never a crash) when there are fewer.
 private func pick<T>(_ items: [T], _ index: Int, sourceLocation: SourceLocation = #_sourceLocation) throws -> T {
     try #require(items.indices.contains(index) ? items[index] : nil, "expected at least \(index + 1), found \(items.count)", sourceLocation: sourceLocation)
@@ -715,7 +710,13 @@ private func keyBindings(in text: String) -> [String] {
     #expect(longButWhole.patches().accentButtons.count == 1)
     // (Compared as an array, not a Set: CGRect is Hashable only from macOS 15, and the package runs on 14.2.)
     let boxRects = [short, long, longButWhole].map { $0.patches().commandBoxes.map(\.rect) }
-    #expect(!boxRects[0].isEmpty && boxRects.allSatisfy { $0 == boxRects[0] }, "one box size for every command: \(boxRects)")
+    // Same place and height for every command; the width may differ by a scroller's width (a Mac set to always show scroll bars, as
+    // the CI runner is, takes it from the box only when the command is long enough to scroll).
+    #expect(!boxRects[0].isEmpty && boxRects.allSatisfy { rects in
+        rects.count == boxRects[0].count && zip(rects, boxRects[0]).allSatisfy { a, b in
+            a.minX == b.minX && a.minY == b.minY && a.height == b.height && abs(a.width - b.width) <= 16
+        }
+    }, "one box size for every command: \(boxRects)")
     // Under the box: the scroll cue for the long one that is whole, and also what was cut for the 20,000-character one.
     let box = try pick(long.patches().commandBoxes, 0)
     let infoLine = infoLineRect(under: box)
@@ -845,15 +846,12 @@ private func scrollViews(in view: NSView) -> [NSScrollView] {
         // Over the open island too: a click on the card's background does nothing, and does not reach the tab under it.
         let open = Screen(OpenIsland(banner: banner(request, more: 2, gate: gate, log: log), log: log), size: IslandMetrics.expandedSize)
         let cardPatch = try #require(open.patches().filter { $0.isGrey && abs($0.level - 0.13) < 0.02 && $0.rect.width > 300 }.max { $0.rect.height < $1.rect.height }, "the card")
-        var diag: [String] = []
         for point in [CGPoint(x: cardPatch.rect.minX + 5, y: cardPatch.rect.midY), CGPoint(x: cardPatch.rect.midX, y: cardPatch.rect.maxY - 4),
                       CGPoint(x: cardPatch.rect.maxX - 6, y: cardPatch.rect.maxY - 6)] {
             clock.later()
-            let before = log.taps.count
             open.click(point)
-            diag.append("(\(Int(point.x)),\(Int(point.y)) -> \(log.taps.count - before))")
         }
-        #expect(log.taps.isEmpty, "\(request.kind), open island: \(log.taps) card=\(cardPatch.rect) clicks=\(diag) patches=\(ciDescribe(open.patches()))")
+        #expect(log.taps.isEmpty, "\(request.kind), open island: \(log.taps)")
         open.click(CGPoint(x: 10, y: IslandMetrics.expandedSize.height - 10))     // the island itself, away from the card
         #expect(log.taps == ["under"], "the harness can tell: a click beside the card reaches what is under it")
     }
@@ -887,7 +885,7 @@ private func scrollViews(in view: NSView) -> [NSScrollView] {
     let open = Screen(OpenIsland(banner: banner(done, gate: gate, log: openLog), log: openLog), size: IslandMetrics.expandedSize)
     let cardPatch = try #require(open.patches().filter { $0.isGrey && abs($0.level - 0.13) < 0.02 && $0.rect.width > 300 }.max { $0.rect.height < $1.rect.height }, "the card")
     open.click(CGPoint(x: cardPatch.rect.midX, y: cardPatch.rect.maxY - 5))
-    #expect(openLog.taps == ["open"], "card=\(cardPatch.rect) patches=\(ciDescribe(open.patches()))")
+    #expect(openLog.taps == ["open"])
     // With no app known (tmux, ssh) there is nowhere to go: a click does nothing.
     let noAppLog = TapLog()
     let noApp = Screen(ClosedIsland(banner: banner(card(.finished, app: nil), gate: gate, log: noAppLog)), size: size)
@@ -1557,6 +1555,14 @@ private let unbreakableCommands: [(String, String)] = [
     ("120-character path", "cat /Users/someone/work/billing-api/services/invoices/src/main/kotlin/com/example/billing/InvoiceRepositoryImplementation.kt"),
 ]
 
+/// How far past the right edge of the box's text a glyph may be laid out and still be drawn inside the box (in its trailing padding).
+/// None on macOS 26 and later, where the text lays out exactly inside it. On macOS 15 (the CI runner) SwiftUI lays a run of glued
+/// characters out up to about 10 points further, which is still inside the box's 12-point trailing padding, so still drawn.
+private var glyphSlack: CGFloat {
+    if #available(macOS 26.0, *) { return 0.5 }
+    return AgentCommandBox.trailingPadding - 0.5
+}
+
 @Test @MainActor func anUnbreakableRunWrapsInsideTheBoxAndTheCueCountsTheLinesBelowIt() throws {
     for asBanner in [true, false] {
         for (name, command) in unbreakableCommands {
@@ -1576,7 +1582,7 @@ private let unbreakableCommands: [(String, String)] = [
                 _ = screen.snapshot()
                 let textWidth = scroll.contentView.bounds.width - AgentCommandBox.leadingPadding - AgentCommandBox.trailingPadding
                 #expect(glyphs.count >= 100, "\(what): the command's glyphs were seen (\(glyphs.count))")
-                #expect(glyphs.rightmost <= textWidth + 0.5,
+                #expect(glyphs.rightmost <= textWidth + glyphSlack,
                         "\(what): a glyph ends at \(glyphs.rightmost) pt, past the box's text (\(textWidth) pt): it is clipped, unseen")
             }
 
@@ -1616,7 +1622,7 @@ private let unbreakableCommands: [(String, String)] = [
     if #available(macOS 15.0, *) {
         let textWidth = scroll.contentView.bounds.width - AgentCommandBox.leadingPadding - AgentCommandBox.trailingPadding
         #expect(glyphs.count >= 100, "the command's glyphs were seen (\(glyphs.count))")
-        #expect(glyphs.rightmost <= textWidth + 0.5, "no glyph of the banner is laid out past the box's text: \(glyphs.rightmost) > \(textWidth)")
+        #expect(glyphs.rightmost <= textWidth + glyphSlack, "no glyph of the banner is laid out past the box's text: \(glyphs.rightmost) > \(textWidth)")
     }
 }
 

@@ -942,8 +942,7 @@ private struct GateProbe: View {
     rig.openGate()
     screen.click(try pick(patches.accentButtons, 0))
     #expect(try Data(contentsOf: rig.settingsFile) != before && rig.controller.connection == .connected, "the second click repaired it")
-    let quiet = screen.patches()
-    #expect(quiet.buttons.isEmpty && quiet.cards.isEmpty, "connected and quiet: no card, no button: \(quiet.filter { $0.rect.width > 30 }.map { "\($0.rect) L=\($0.level)" })")
+    #expect(screen.patches().buttons.isEmpty && screen.patches().cards.isEmpty, "connected and quiet: no card, no button")
     withExtendedLifetime(other) {}
 }
 

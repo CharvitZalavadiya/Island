@@ -841,7 +841,7 @@ private func scrollViews(in view: NSView) -> [NSScrollView] {
 
         // Over the open island too: a click on the card's background does nothing, and does not reach the tab under it.
         let open = Screen(OpenIsland(banner: banner(request, more: 2, gate: gate, log: log), log: log), size: IslandMetrics.expandedSize)
-        let cardPatch = try #require(open.patches().first { $0.isGrey && abs($0.level - 0.13) < 0.02 && $0.rect.width > 300 }, "the card")
+        let cardPatch = try #require(open.patches().filter { $0.isGrey && abs($0.level - 0.13) < 0.02 && $0.rect.width > 300 }.max { $0.rect.height < $1.rect.height }, "the card")
         var diag: [String] = []
         for point in [CGPoint(x: cardPatch.rect.minX + 5, y: cardPatch.rect.midY), CGPoint(x: cardPatch.rect.midX, y: cardPatch.rect.maxY - 4),
                       CGPoint(x: cardPatch.rect.maxX - 6, y: cardPatch.rect.maxY - 6)] {
@@ -882,7 +882,7 @@ private func scrollViews(in view: NSView) -> [NSScrollView] {
     // Over the open island too.
     let openLog = TapLog()
     let open = Screen(OpenIsland(banner: banner(done, gate: gate, log: openLog), log: openLog), size: IslandMetrics.expandedSize)
-    let cardPatch = try #require(open.patches().first { $0.isGrey && abs($0.level - 0.13) < 0.02 && $0.rect.width > 300 }, "the card")
+    let cardPatch = try #require(open.patches().filter { $0.isGrey && abs($0.level - 0.13) < 0.02 && $0.rect.width > 300 }.max { $0.rect.height < $1.rect.height }, "the card")
     open.click(CGPoint(x: cardPatch.rect.midX, y: cardPatch.rect.maxY - 5))
     #expect(openLog.taps == ["open"], "card=\(cardPatch.rect) patches=\(ciDescribe(open.patches()))")
     // With no app known (tmux, ssh) there is nowhere to go: a click does nothing.
@@ -998,7 +998,7 @@ private struct LiveBanner: View {
     shown.card = shown.card                                         // set to what it already is: nothing moved
     screen.settle()
     #expect(gate.isOpen, "an unchanged banner does not shut it")
-    screen.click(allow)
+    screen.click(try pick(screen.patches().accentButtons, 0))       // Allow where it is drawn now (text metrics differ between macOS versions)
     #expect(log.taps == ["allow"], "a deliberate click later answers the card that is drawn")
 }
 

@@ -314,6 +314,11 @@ private extension Array where Element == Patch {
     var commandBoxes: [Patch] { filter { $0.isGrey && abs($0.level - 0.06) < 0.025 && $0.rect.height >= 40 && $0.rect.width >= 150 } }
 }
 
+/// TEMPORARY CI DIAGNOSTIC
+private func ciDescribe(_ patches: [Patch]) -> String {
+    patches.filter { $0.rect.width > 100 }.map { "[\(Int($0.rect.minX)),\(Int($0.rect.minY)) \(Int($0.rect.width))x\(Int($0.rect.height)) L=\(String(format: "%.3f", Double($0.level)))\($0.isGrey ? "" : " rgb=\(String(format: "%.2f,%.2f,%.2f", Double($0.red), Double($0.green), Double($0.blue)))")]" }.joined(separator: " ")
+}
+
 /// `items[index]`, or a failed expectation (never a crash) when there are fewer.
 private func pick<T>(_ items: [T], _ index: Int, sourceLocation: SourceLocation = #_sourceLocation) throws -> T {
     try #require(items.indices.contains(index) ? items[index] : nil, "expected at least \(index + 1), found \(items.count)", sourceLocation: sourceLocation)
@@ -835,12 +840,15 @@ private func scrollViews(in view: NSView) -> [NSScrollView] {
         // Over the open island too: a click on the card's background does nothing, and does not reach the tab under it.
         let open = Screen(OpenIsland(banner: banner(request, more: 2, gate: gate, log: log), log: log), size: IslandMetrics.expandedSize)
         let cardPatch = try #require(open.patches().first { $0.isGrey && abs($0.level - 0.13) < 0.02 && $0.rect.width > 300 }, "the card")
+        var diag: [String] = []
         for point in [CGPoint(x: cardPatch.rect.minX + 5, y: cardPatch.rect.midY), CGPoint(x: cardPatch.rect.midX, y: cardPatch.rect.maxY - 4),
                       CGPoint(x: cardPatch.rect.maxX - 6, y: cardPatch.rect.maxY - 6)] {
             clock.later()
+            let before = log.taps.count
             open.click(point)
+            diag.append("(\(Int(point.x)),\(Int(point.y)) -> \(log.taps.count - before))")
         }
-        #expect(log.taps.isEmpty, "\(request.kind), open island: \(log.taps)")
+        #expect(log.taps.isEmpty, "\(request.kind), open island: \(log.taps) card=\(cardPatch.rect) clicks=\(diag) patches=\(ciDescribe(open.patches()))")
         open.click(CGPoint(x: 10, y: IslandMetrics.expandedSize.height - 10))     // the island itself, away from the card
         #expect(log.taps == ["under"], "the harness can tell: a click beside the card reaches what is under it")
     }
@@ -874,7 +882,7 @@ private func scrollViews(in view: NSView) -> [NSScrollView] {
     let open = Screen(OpenIsland(banner: banner(done, gate: gate, log: openLog), log: openLog), size: IslandMetrics.expandedSize)
     let cardPatch = try #require(open.patches().first { $0.isGrey && abs($0.level - 0.13) < 0.02 && $0.rect.width > 300 }, "the card")
     open.click(CGPoint(x: cardPatch.rect.midX, y: cardPatch.rect.maxY - 5))
-    #expect(openLog.taps == ["open"])
+    #expect(openLog.taps == ["open"], "card=\(cardPatch.rect) patches=\(ciDescribe(open.patches()))")
     // With no app known (tmux, ssh) there is nowhere to go: a click does nothing.
     let noAppLog = TapLog()
     let noApp = Screen(ClosedIsland(banner: banner(card(.finished, app: nil), gate: gate, log: noAppLog)), size: size)

@@ -346,7 +346,7 @@ private extension Array where Element == Patch {
     var buttons: [Patch] {
         filter {
             !$0.isMarker && $0.rect.height >= 21 && $0.rect.height <= 30 && $0.rect.width >= 40 && $0.rect.width < 400
-                && (!$0.isGrey || abs($0.level - 0.196) < 0.03)
+                && (!$0.isGrey || abs($0.level - RenderLevels.pill) < 0.03)
         }
     }
 
@@ -354,10 +354,10 @@ private extension Array where Element == Patch {
     var accentButtons: [Patch] { buttons.filter { !$0.isGrey && $0.red > 0.8 } }
 
     /// Cards: a waiting request's row, or the connection card.
-    var cards: [Patch] { filter { $0.rect.width >= 540 && $0.rect.height >= 30 && $0.isGrey && abs($0.level - 0.071) < 0.012 } }
+    var cards: [Patch] { filter { $0.rect.width >= 540 && $0.rect.height >= 30 && $0.isGrey && abs($0.level - RenderLevels.card) < RenderLevels.rowTolerance } }
 
     /// The rows of finished turns (their background is fainter).
-    var finishedRows: [Patch] { filter { $0.rect.width >= 540 && $0.rect.height >= 20 && $0.isGrey && abs($0.level - 0.051) < 0.012 } }
+    var finishedRows: [Patch] { filter { $0.rect.width >= 540 && $0.rect.height >= 20 && $0.isGrey && abs($0.level - RenderLevels.finished) < RenderLevels.rowTolerance } }
 }
 
 /// `items[index]`, or a failed expectation (never a crash) when there are fewer.

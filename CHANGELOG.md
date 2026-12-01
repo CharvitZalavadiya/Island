@@ -1,7 +1,10 @@
 # Changelog
 
-## Unreleased
+## 1.6.0
 
+- **A banner for an agent's request chimes once** ("Ping") when it comes up, so you notice it; a finished turn stays quiet.
+  Hovering an agent banner only holds its countdown, so you have time to read and answer: it no longer opens the whole island
+  over the question.
 - **Agents tab: answer Claude Code from the notch.** A new *Agents* tab (the fourteenth) follows Claude Code. When it needs your
   permission to run something, a banner drops under the notch with the session's name and **Allow** and **Deny**; when it asks you
   a question with one part and one choice, each option is a button and clicking one answers it; and when a long task (at least 20

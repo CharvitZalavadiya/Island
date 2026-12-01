@@ -45,6 +45,7 @@ APP=build/Island.app
 echo "version:       $VERSION   (app says: $(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Contents/Info.plist"))"
 echo "signing:       $SIGNING"
 echo "architectures: $(lipo -archs "$APP/Contents/MacOS/Island")   (adapter: $(lipo -archs "$APP/Contents/Resources/NowPlayingAdapter.dylib"))"
+echo "agents helper: $(lipo -archs "$APP/Contents/MacOS/island-hook")   (Contents/MacOS/island-hook, signed with the app)"
 echo "minimum macOS: $(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' "$APP/Contents/Info.plist")   (binary: $(vtool -show-build "$APP/Contents/MacOS/Island" | awk '/minos/ {print $2}' | sort -u | tr '\n' ' '))"
 codesign --verify --deep --strict "$APP" && echo "signature:     valid"
 spctl --assess --type execute "$APP" 2>&1 | sed 's/^/gatekeeper:    /' || true

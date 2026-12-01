@@ -73,6 +73,27 @@ public enum NotchGeometry {
         expandedFrame(notch: notch, screenFrame: screenFrame, size: size)
     }
 
+    /// The island while it shows an agent's banner (placed like an alert, with `alertFrame`): a permission request has room for
+    /// the session's name, four lines of its command, the line under them that says how much more there is, and one row of
+    /// buttons; a question for two lines of it and one row of buttons; a finished turn for one line, as small as a calendar alert.
+    public static func agentBannerSize(for kind: AgentCardKind) -> CGSize {
+        switch kind {
+        case .permission: CGSize(width: 440, height: 184)
+        case .question: CGSize(width: 440, height: 140)
+        case .finished: CGSize(width: 380, height: 104)
+        }
+    }
+
+    /// A question Island can answer with more than two options: a second row for its buttons (they wrap).
+    public static let tallQuestionSize = CGSize(width: 440, height: 170)
+
+    /// The size for this card. A question Island can answer with more than two options needs a second row for its buttons
+    /// (`tallQuestionSize`); every other card is sized by its kind.
+    public static func agentBannerSize(for card: AgentCard) -> CGSize {
+        if card.kind == .question, card.answerable, card.options.count > 2 { return tallQuestionSize }
+        return agentBannerSize(for: card.kind)
+    }
+
     private static func fallbackPill(in screenFrame: CGRect) -> CGRect {
         CGRect(
             x: screenFrame.midX - fallbackPillSize.width / 2,

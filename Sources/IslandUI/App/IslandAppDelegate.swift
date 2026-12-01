@@ -30,7 +30,8 @@ public final class IslandAppDelegate: NSObject, NSApplicationDelegate {
         let model = IslandModel(settings: settings)
         // `--fast-pomodoro` treats configured minutes as seconds, for checking the timer by hand.
         let services = IslandServices(
-            model: model, supportDirectory: support, fastPomodoro: options.fastPomodoro, updateFeedURL: options.updateFeedURL,
+            model: model, supportDirectory: support, isTestCopy: options.supportDirectory != nil,
+            fastPomodoro: options.fastPomodoro, updateFeedURL: options.updateFeedURL,
             // A copy started with its own data folder comes back the same way after an update.
             relaunchArguments: options.supportDirectory.map { ["--support-dir", $0.path] } ?? [])
 

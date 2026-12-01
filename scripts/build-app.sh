@@ -7,7 +7,8 @@
 #                             permissions you gave the app (calendar, camera, folders...) only for builds signed by the same one;
 #                             see scripts/signing-identity.sh.
 #   ISLAND_HARDENED=1         sign with the hardened runtime and Packaging/Island.entitlements (needed to notarize; only
-#                             useful with a "Developer ID Application" identity)
+#                             useful with a "Developer ID Application" identity); the Agents helper gets the hardened runtime
+#                             without any entitlements
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -25,6 +26,14 @@ APP=build/Island.app
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN_DIR/Island" "$APP/Contents/MacOS/Island"
+# The Agents tab's helper: the small program Claude Code's hooks run (Connect writes its path into Claude Code's settings). It
+# sits beside the app's binary, so it moves, updates and is deleted together with the app. It needs no SDK stamp (it draws nothing).
+if [ ! -f "$BIN_DIR/island-hook" ]; then
+    echo "error: $BIN_DIR/island-hook is missing, so the Agents tab could not connect. 'swift build -c release --product island-hook' makes it." >&2
+    exit 1
+fi
+cp "$BIN_DIR/island-hook" "$APP/Contents/MacOS/island-hook"
+chmod 755 "$APP/Contents/MacOS/island-hook"
 
 # macOS decides how an app looks (Liquid Glass sliders, switches, buttons, or the old flat style) from the SDK the app says it
 # was built with. A release build is linked through LTO, and with Xcode 27 the linker then writes the app's minimum macOS
@@ -77,10 +86,16 @@ if [ -z "$ID" ]; then
 fi
 
 SIGN=(--force --sign "$ID")
+# The Agents helper gets the same identity and (in a release) the hardened runtime, but none of the app's entitlements: it only
+# talks to Island's socket, so it needs no camera, calendars or microphone.
+SIGN_HELPER=(--force --sign "$ID")
 if [ "${ISLAND_HARDENED:-0}" = "1" ]; then
     SIGN+=(--options runtime --timestamp --entitlements Packaging/Island.entitlements)
+    SIGN_HELPER+=(--options runtime --timestamp)
 fi
+# Code inside the app is signed first; signing the app then seals it, so anything signed afterwards would break the app's signature.
 codesign "${SIGN[@]}" "$APP/Contents/Resources/NowPlayingAdapter.dylib"
+codesign "${SIGN_HELPER[@]}" "$APP/Contents/MacOS/island-hook"
 codesign "${SIGN[@]}" "$APP"
 
 # macOS keeps ONE set of permissions per app id. A second copy with the same id signed differently (an installed release is signed

@@ -235,3 +235,112 @@ private let stillOpen = #"[{"number":9,"merged_at":null,"base":{"ref":"main"}}]"
     #expect(!ci.contains("gh release create") && !ci.contains("gh release edit") && !ci.contains("contents: write"))
 }
 
+
+// MARK: The app bundle carries the Agents helper
+
+/// What is wrong with a copy of `scripts/build-app.sh` as far as the Agents helper goes (empty: nothing). It is a function of the
+/// script's text so the same checks can be shown to fail on damaged copies (see the test after the next one).
+private func buildAppScriptProblems(_ script: String) -> [String] {
+    // A guard that reads an empty or truncated file would pass vacuously: the real script is far longer than this.
+    guard script.count > 2_000 else { return ["the script is suspiciously short (\(script.count) characters)"] }
+    var problems: [String] = []
+    let lines = script.components(separatedBy: "\n").filter { !$0.trimmingCharacters(in: .whitespaces).hasPrefix("#") }
+
+    // Claude Code's hooks run Contents/MacOS/island-hook: the script must copy it there from the build folder.
+    let copy = lines.firstIndex { $0.contains("cp ") && $0.contains("island-hook") && $0.contains("Contents/MacOS/island-hook") }
+    if let copy {
+        if !lines[copy].contains("BIN_DIR") { problems.append("the helper is not copied from the build folder") }
+    } else {
+        problems.append("no line copies island-hook into Contents/MacOS")
+    }
+
+    // Nested code is signed first; signing the app seals what is inside it, so a helper signed after would break the seal.
+    let signHelper = lines.firstIndex { $0.contains("codesign") && $0.contains("island-hook") }
+    let signApp = lines.firstIndex { $0.contains("codesign") && $0.contains("\"$APP\"") && !$0.contains("island-hook") && !$0.contains("-d -r-") }
+    if signHelper == nil { problems.append("the helper is never signed") }
+    if signApp == nil { problems.append("no line signs the app itself") }
+    if let copy, let signHelper, signHelper < copy { problems.append("the helper is signed before it is copied") }
+    if let signHelper, let signApp, signApp < signHelper {
+        problems.append("the helper is signed AFTER the app, so the app's signature no longer covers it")
+    }
+    // The helper is signed with its own options: the app's identity and, in a hardened (release) build, the hardened runtime,
+    // but none of the app's entitlements (camera, calendars, audio input): it only talks to Island's socket.
+    if let signHelper {
+        problems += helperSigningProblems(line: lines[signHelper], lines: lines)
+    }
+    return problems
+}
+
+/// What is wrong with the options `line` (the helper's codesign line) signs the helper with, given the script's other lines.
+private func helperSigningProblems(line: String, lines: [String]) -> [String] {
+    var problems: [String] = []
+    if line.contains("--entitlements") { problems.append("the helper is signed with entitlements") }
+    // The options are an array, "${NAME[@]}", made by `NAME=(...)` and grown by `NAME+=(...)` in the hardened branch.
+    guard let open = line.range(of: "\"${"), let close = line.range(of: "[@]}\"", range: open.upperBound..<line.endIndex) else {
+        return problems + ["the helper's codesign line does not take its options from an array"]
+    }
+    let name = String(line[open.upperBound..<close.lowerBound])
+    func trimmed(_ text: String) -> String { text.trimmingCharacters(in: .whitespaces) }
+    let made = lines.filter { trimmed($0).hasPrefix(name + "=(") }
+    let grown = lines.indices.filter { trimmed(lines[$0]).hasPrefix(name + "+=(") }
+    if (made + grown.map { lines[$0] }).contains(where: { $0.contains("--entitlements") }) {
+        problems.append("the helper's signing options (\(name)) carry entitlements: the app's camera, calendars and audio would be the helper's too")
+    }
+    if made.count != 1 || !made[0].contains("--sign \"$ID\"") {
+        problems.append("the helper is not signed with the app's identity (\(name)=(... --sign \"$ID\") once)")
+    }
+    // The hardened branch: from the `if` that tests ISLAND_HARDENED to its `fi`.
+    let hardenedStart = lines.firstIndex { $0.contains("if [") && $0.contains("ISLAND_HARDENED") }
+    let hardenedEnd = hardenedStart.flatMap { start in lines[start...].firstIndex { trimmed($0) == "fi" } }
+    let hardenedOptions = grown.filter { index in
+        guard let hardenedStart, let hardenedEnd else { return false }
+        return index > hardenedStart && index < hardenedEnd && lines[index].contains("--options runtime") && lines[index].contains("--timestamp")
+    }
+    if hardenedOptions.isEmpty {
+        problems.append("a hardened (release) build does not sign the helper with the hardened runtime (\(name)+=(--options runtime --timestamp))")
+    }
+    return problems
+}
+
+@Test func buildAppScriptCopiesAndSignsTheHookHelperBeforeTheApp() throws {
+    let url = repoRoot.appendingPathComponent("scripts/build-app.sh")
+    let script = try #require(
+        try? String(contentsOf: url, encoding: .utf8), "scripts/build-app.sh was not found at \(url.path), so this guard checked nothing")
+    #expect(buildAppScriptProblems(script).isEmpty, "\(buildAppScriptProblems(script))")
+}
+
+@Test func theBuildScriptGuardFailsOnScriptsThatLoseTheHelperOrSignItInTheWrongOrder() throws {
+    let real = try String(contentsOf: repoRoot.appendingPathComponent("scripts/build-app.sh"), encoding: .utf8)
+    func without(_ fragment: String) -> String { real.components(separatedBy: "\n").filter { !$0.contains(fragment) }.joined(separator: "\n") }
+    let signHelper = "codesign \"${SIGN_HELPER[@]}\" \"$APP/Contents/MacOS/island-hook\""
+    let signApp = "codesign \"${SIGN[@]}\" \"$APP\"\n"
+    let helperOptions = "SIGN_HELPER=(--force --sign \"$ID\")"
+    let helperHardened = "SIGN_HELPER+=(--options runtime --timestamp)"
+    try #require(real.contains(signHelper) && real.contains(signApp) && real.contains(helperOptions) && real.contains(helperHardened),
+                 "this test reads the script's codesign lines and the helper's signing options")
+
+    #expect(buildAppScriptProblems("") .count == 1)                                                  // empty: never vacuously fine
+    #expect(!buildAppScriptProblems(without("cp \"$BIN_DIR/island-hook\"")).isEmpty)                // the copy is gone
+    #expect(!buildAppScriptProblems(without(signHelper)).isEmpty)                                    // the helper is never signed
+    let swapped = real.replacingOccurrences(of: signHelper + "\n" + signApp, with: signApp + signHelper + "\n")
+    #expect(swapped != real && !buildAppScriptProblems(swapped).isEmpty)                             // the helper is signed after the app
+    #expect(!buildAppScriptProblems(real.replacingOccurrences(of: signHelper, with: "codesign --force --sign - \"$APP/Contents/MacOS/island-hook\"")).isEmpty)
+    #expect(!buildAppScriptProblems(real.replacingOccurrences(of: "cp \"$BIN_DIR/island-hook\"", with: "cp \"somewhere/island-hook\"")).isEmpty)
+
+    // Signed with the app's options again: the app's entitlements (camera, calendars, audio) would be the helper's.
+    let withAppOptions = real.replacingOccurrences(of: signHelper, with: "codesign \"${SIGN[@]}\" \"$APP/Contents/MacOS/island-hook\"")
+    #expect(withAppOptions != real && buildAppScriptProblems(withAppOptions).contains { $0.contains("entitlements") }, "\(buildAppScriptProblems(withAppOptions))")
+    // Its own options, but entitlements put into them, in either place, or right on its codesign line.
+    for damaged in [real.replacingOccurrences(of: helperHardened, with: "SIGN_HELPER+=(--options runtime --timestamp --entitlements Packaging/Island.entitlements)"),
+                    real.replacingOccurrences(of: helperOptions, with: "SIGN_HELPER=(--force --sign \"$ID\" --entitlements Packaging/Island.entitlements)"),
+                    real.replacingOccurrences(of: signHelper, with: signHelper.replacingOccurrences(of: "\" \"$APP", with: "\" --entitlements Packaging/Island.entitlements \"$APP"))] {
+        #expect(damaged != real && buildAppScriptProblems(damaged).contains { $0.contains("entitlements") }, "\(buildAppScriptProblems(damaged))")
+    }
+    // No hardened runtime in a release build: the line is gone, or only half of it, or it sits outside the hardened branch.
+    #expect(!buildAppScriptProblems(without(helperHardened)).isEmpty)
+    #expect(!buildAppScriptProblems(real.replacingOccurrences(of: helperHardened, with: "SIGN_HELPER+=(--timestamp)")).isEmpty)
+    let outside = without(helperHardened).replacingOccurrences(of: helperOptions, with: helperOptions + "\n" + helperHardened)
+    #expect(outside != real && outside.contains(helperHardened) && !buildAppScriptProblems(outside).isEmpty)   // also in an ad hoc build
+    // Not the app's identity.
+    #expect(!buildAppScriptProblems(real.replacingOccurrences(of: helperOptions, with: "SIGN_HELPER=(--force --sign -)")).isEmpty)
+}

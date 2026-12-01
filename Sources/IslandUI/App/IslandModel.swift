@@ -4,7 +4,7 @@ import Observation
 import IslandCore
 
 public enum IslandTab: String, CaseIterable, Hashable {
-    case focus, awake, clipboard, shelf, stats, camera, calendar, tasks, base64, tools, github, teams, browser
+    case focus, awake, clipboard, shelf, stats, camera, calendar, tasks, base64, tools, github, teams, browser, agents
 
     public var title: String {
         switch self {
@@ -21,6 +21,7 @@ public enum IslandTab: String, CaseIterable, Hashable {
         case .github: "GitHub"
         case .teams: "Teams"
         case .browser: "Browser"
+        case .agents: "Agents"
         }
     }
 
@@ -40,6 +41,7 @@ public enum IslandTab: String, CaseIterable, Hashable {
         case .github: IslandTheme.github
         case .teams: IslandTheme.teams
         case .browser: IslandTheme.link
+        case .agents: IslandTheme.agents
         }
     }
 
@@ -58,6 +60,7 @@ public enum IslandTab: String, CaseIterable, Hashable {
         case .github: "arrow.triangle.pull"
         case .teams: "bubble.left.and.bubble.right.fill"
         case .browser: "globe"
+        case .agents: "sparkles"
         }
     }
 }
@@ -95,6 +98,12 @@ public final class IslandModel {
     public private(set) var activities: Set<LiveActivityKind> = []
     /// The event the island is announcing right now, if any.
     public private(set) var alert: EventAlert?
+    /// The agent request (or finished turn) the island is announcing right now, if any. `AgentsController` decides.
+    public private(set) var agentBanner: AgentCard?
+    /// How many other requests wait besides the one in the banner ("+2 more").
+    public private(set) var agentMoreCount = 0
+    /// How many agent requests wait for the person: the Agents tab's badge. A banner that went away still counts here.
+    public private(set) var agentPendingCount = 0
     /// Space the expanded content leaves at the top so it clears the physical notch. Set by the panel controller.
     public var topInset: CGFloat = 0
     public let settings: SettingsStore
@@ -110,6 +119,21 @@ public final class IslandModel {
 
     public func dismissAlert() {
         alert = nil
+    }
+
+    /// Shows an agent card in the banner, with `more` other requests waiting behind it.
+    public func showAgentBanner(_ card: AgentCard, more: Int) {
+        agentBanner = card
+        agentMoreCount = max(0, more)
+    }
+
+    public func dismissAgentBanner() {
+        agentBanner = nil
+        agentMoreCount = 0
+    }
+
+    public func setAgentPendingCount(_ n: Int) {
+        agentPendingCount = max(0, n)
     }
 
     public func setActivity(_ kind: LiveActivityKind, active: Bool) {

@@ -34,12 +34,18 @@ public final class IslandServices {
     let nowPlaying: NowPlayingController
     let trackpad: TrackpadController
     let appLock: AppLockController
+    let agents: AgentsController
     let mediaMonitor: MediaActivityMonitor
     let cameraSession: AVCaptureSession
     let cameraPreview: PreviewView
     private var screenshotWatcher: ScreenshotWatcher?
 
-    public init(model: IslandModel, supportDirectory: URL, fastPomodoro: Bool = false, updateFeedURL: URL? = nil, relaunchArguments: [String] = []) {
+    /// `isTestCopy` is true for a copy started with its own data folder (`--support-dir`): its Agents then edit a settings file
+    /// inside that folder, never Claude Code's real one.
+    public init(
+        model: IslandModel, supportDirectory: URL, isTestCopy: Bool, fastPomodoro: Bool = false, updateFeedURL: URL? = nil,
+        relaunchArguments: [String] = []
+    ) {
         pomodoro = PomodoroController(model: model, minutesAreSeconds: fastPomodoro)
 
         let keepAwakeController = KeepAwakeController(
@@ -80,7 +86,8 @@ public final class IslandServices {
 
         calendarSource = EventKitSource()
         calendar = CalendarController(source: calendarSource)
-        let alertScheduler = AlertScheduler(source: calendarSource, model: model)
+        // A calendar alert waits while an agent's banner is up (the agent waits for an answer; its banner goes first).
+        let alertScheduler = AlertScheduler(source: calendarSource, model: model, isAgentBannerShowing: { model.agentBanner != nil })
         alerts = alertScheduler
         lockSounds = LockSoundController(settings: model.settings)
         ambient = AmbientPlayer(settings: model.settings)
@@ -99,6 +106,17 @@ public final class IslandServices {
         appLock = AppLockController(
             settings: model.settings, passwords: FileAppLockPasswordStore(tokens: FileTokenStore(directory: secrets, service: "app-lock")),
             authenticator: SystemLockAuthenticator(), workspace: SystemAppLockWorkspace(), presenter: LockOverlay())
+        // Agents: Claude Code's hooks reach Island through a private socket in the data folder. Claude Code's settings file is
+        // only written when the person presses Connect; a test copy gets a settings file of its own instead of the real one.
+        let socketURL = supportDirectory.appendingPathComponent("agents", isDirectory: true).appendingPathComponent("s", isDirectory: false)
+        let executable = Bundle.main.executableURL ?? URL(fileURLWithPath: CommandLine.arguments[0])
+        agents = AgentsController(
+            model: model, server: AgentSocketServer(socketURL: socketURL),
+            settingsFile: ClaudeSettingsLocation.settingsURL(
+                environment: ProcessInfo.processInfo.environment, supportDirectory: supportDirectory, isTestCopy: isTestCopy),
+            helperPath: AgentHelperLocator.helperPath(executableDirectory: executable.deletingLastPathComponent()),
+            socketPath: socketURL.path, apps: SystemAgentAppSwitcher(),
+            playAttentionSound: { NSSound(named: "Ping")?.play() })
         teams = TeamsController(
             sessions: FileTokenStore(directory: secrets, service: "teams"), config: FileTokenStore(directory: secrets, service: "teams-app"))
         browser = BrowserController(
@@ -146,6 +164,7 @@ public final class IslandServices {
         mediaMonitor.start()
         trackpad.start()
         appLock.start()
+        agents.start()
         update.startAutomaticChecks()
         startScreenshotWatcher()
     }
@@ -167,6 +186,7 @@ public final class IslandServices {
         mixer.shutdown()   // every app plays at full volume again
         trackpad.shutdown()   // and the pointer follows the trackpad again
         appLock.shutdown()    // and no cover is left over any app
+        agents.shutdown()     // and every waiting Claude Code hook falls back to its own prompt
         keepAwake.willTerminate()
     }
 }

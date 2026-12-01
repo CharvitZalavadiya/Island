@@ -171,6 +171,125 @@ Taps are on from the start, with nothing assigned. These need a real trackpad an
 - [ ] Switch the Taps switch off: no tap does anything, and the choices are still there when it is switched on again. Quit and open Island: the choices are kept.
 - [ ] Sliding along an edge and tapping do not get in each other's way (a slide never taps, a tap never holds the pointer).
 
+## Agents (Tab)
+
+The Agents tab follows Claude Code from the notch. The automated tests cover the logic; these are the things only a real Mac, a real Claude Code and a real screen show. Everything here talks to a real Claude Code, so read "Before you start" first.
+
+### Before you start
+
+- Use a **throwaway project** (an empty folder such as `/tmp/agents-try`) and a harmless request, for example "run `touch allowed.txt` with the Bash tool" (the first Allow test needs a prompt: if your own rules let it through without asking, use another command). **Never test Allow on a command that matters**: Allow really runs it. For the dangerous-looking commands below, press **Deny**, never Allow.
+- **Do not press Connect in your real Island to try things out.** Connect in a real Island edits your real Claude Code settings (`~/.claude/settings.json`, or `CLAUDE_CONFIG_DIR/settings.json`). It makes a backup first, but from then until you press Disconnect **every Claude Code session on this Mac** goes through Island (`claude --settings <file>` does not redirect that write and does not limit which sessions use the hooks). Use a test copy instead:
+  - **A test copy of Island**: quit your real Island, then `open -n build/Island.app --args --support-dir /tmp/island-test`. A test copy keeps its own data folder (keep the path short: its socket path has a length limit, and a too-long one makes the tab say "Agents are off") and its Connect writes to `/tmp/island-test/claude-test-settings.json`, never to `~/.claude/settings.json`. After pressing Connect there, start Claude Code with `cd /tmp/agents-try && claude --permission-mode default --settings /tmp/island-test/claude-test-settings.json` so only that session uses the hooks. (`--permission-mode default` matters: your own allow rules or a bypass mode would otherwise skip the prompt, and nothing would reach Island.)
+  - Only if you really want to test your real file, press Connect in your real Island knowing the above, and press Disconnect when you are done.
+- To go back to how things were: press **Disconnect** (it asks first) in the same Island you connected from. It removes only Island's own entries. The backup files (`settings.json.island-backup-<date>`, or `claude-test-settings.json.island-backup-<date>` in a test copy) stay beside the file until you delete them. For a test copy you can also simply quit it and delete `/tmp/island-test` and `/tmp/agents-try`.
+- A banner shows on the closed island or over the open one: try the requests below with the island closed (hover-open **off** in Settings, so the first click is the real test) and again with it open.
+
+### A test copy never touches your real settings
+
+- [ ] Before you start the test copy, note `shasum ~/.claude/settings.json` and `ls ~/.claude` (look for any `settings.json.island-backup-*` files). Then, in the TEST COPY, open the Agents tab, press Connect, Cancel, Connect again, Add to Claude Code, then Disconnect and Remove. After each step the `shasum` is identical, no new backup appears in `~/.claude`, and the only files that change are `claude-test-settings.json` (and its backups) in `/tmp/island-test`. (This reads the real file's checksum and folder listing only; it does not change them.)
+
+### The tab bar
+
+- [ ] The tab bar shows **14 tabs** (Focus, Awake, Clipboard, Shelf, Stats, Camera, Calendar, Tasks, Base64 & Cron, Tools, GitHub, Teams, Browser and **Agents**, in your order), all inside the island with nothing cut off, and **every tab's button works**: click each one in turn and it opens its own tab. The buttons are 2 points narrower than before (28 instead of 30); that is on purpose.
+- [ ] In Settings the Agents tab is in the tab list and can be switched off and on, and dragged to another place in the order, like the others.
+
+### Connect and Disconnect
+
+In this sub-section **"the file" is the test copy's `/tmp/island-test/claude-test-settings.json`** (see "Before you start"); none of these steps needs your real `~/.claude/settings.json`, so do not look for changes there or edit it.
+
+- [ ] Before connecting, open the Agents tab: it says **Not connected** and has a **Connect Claude Code** card. Opening the tab changes nothing: the settings file's date (`ls -l`) is the same before and after.
+- [ ] Press **Connect Claude Code**: a preview shows the helper's path (inside the app: `.../Island.app/Contents/MacOS/island-hook`), the socket path, and six hooks (PermissionRequest, PostToolUse, PostToolUseFailure, Stop, UserPromptSubmit, SessionEnd), and says a backup is made first. The file is still unchanged. **Cancel** closes it, and the file is still unchanged.
+- [ ] Press Connect, then double-click **Add to Claude Code**: the file is written once (the second click of a double-click is ignored for a moment, it never writes twice or skips the preview). The header says **Connected** and the card is gone.
+- [ ] Check the file: the six hooks are there, each command ends with `--managed-by-island`, the PermissionRequest one has `"timeout": 600`, the other five have `"async": true`. A backup `...island-backup-<date>` sits beside the file and `diff` shows it is the file as it was before, byte for byte (with no file before, there is no backup). The keys of the file are now in alphabetical order (a known side effect of how Island writes it).
+- [ ] **Your own hooks stay.** Before connecting, put a hook of your own and some other setting in the file. After Connect they are still there, untouched; after Disconnect they are still there and only Island's six entries are gone.
+- [ ] **Disconnect** (a small link at the right of the header) asks "Remove from Claude Code?" with **Remove** and **Cancel**. Cancel changes nothing. Remove takes out only the marked entries (a double-click does not skip the question), and the header says **Not connected** again.
+- [ ] A settings file that is not valid JSON (put rubbish in it), or has a repeated key: Connect says in red that it will not change it, and the file is exactly as it was, with no backup made.
+- [ ] Connect in the test copy, then move or rename that test copy and start it from there (with the same `--support-dir`). Do this on a copy made for it, never on `build/Island.app` itself: first `cp -R build/Island.app /tmp/Island-copy.app`, run that copy (`open -n /tmp/Island-copy.app --args --support-dir /tmp/island-test`) and Connect in it, quit it, then rename it (for example to `/tmp/Island-moved.app`) and open it from there with the same `--support-dir`: the tab says **Needs repair** and the button says **Repair**; pressing it (and confirming) makes **Connected** again.
+- [ ] In a COPY of the app (never your real one) delete `Contents/MacOS/island-hook` and start that copy with `--support-dir`: the tab says Island's helper is missing, and the Connect button is off.
+- [ ] **Settings file location** (the Connect preview shows only the helper's and the socket's paths, not the settings file, so the place can only be seen after a Connect). Safe recipe: quit every Island, then start a REAL build from a terminal with a throwaway folder, `CLAUDE_CONFIG_DIR=/tmp/cfg /path/to/Island.app/Contents/MacOS/Island`, press Connect and look in `/tmp/cfg`: `settings.json` is there (and a backup if there was a file). Claude Code itself then also reads that folder, so use it with `CLAUDE_CONFIG_DIR=/tmp/cfg claude` only. A test copy ignores `CLAUDE_CONFIG_DIR` and always uses its own `claude-test-settings.json`. The other half (an Island opened from Finder or at login does not see `CLAUDE_CONFIG_DIR` and uses `~/.claude/settings.json`) **cannot be checked safely** without writing to your real file: it is read from the code only. Do not press Connect on a real Island to try it.
+
+### A real Allow and Deny
+
+- [ ] With Island connected, ask Claude Code to run a command that needs a yes. A banner drops under the notch with a coloured bar, the session's **name** and folder, the tool (Bash), the command, **Allow** and **Deny**. The Agents tab shows the same request (newest first, with the session's name) and the tab has a badge with the number waiting.
+- [ ] Click **Allow**: the command runs in the terminal with no prompt, the banner goes, the card leaves the tab, the badge goes.
+- [ ] A new request, click **Deny**: Claude Code tells you the command was denied ("Denied from Island"), the command did not run (check the file is not there), the banner and card go.
+- [ ] **The first click reaches the button** (hover-open off, island closed): the first click on Allow (or Deny) works, with no earlier click needed to "wake" the banner. Try it on both buttons.
+- [ ] **With hover-open on**, move the pointer onto Allow from outside: the island opens and the banner's place shifts by about 12 points. A click within about 0.7 seconds of that does nothing (it is ignored on purpose); a click after that works.
+- [ ] Nothing is allowed by the keyboard: with a request showing, press Return, Space and Tab: nothing is answered. Allow has no shortcut and is not the default button.
+- [ ] Right-click on the banner's background: the same menu as the island's gives Settings and Quit. A plain click on a request banner's background does nothing (it opens nothing and answers nothing). The small **X** puts the banner away, and the request stays in the tab and in the badge.
+- [ ] **Allow pressed twice quickly** (a double-click) answers once; the second click does nothing and does not answer the next request if one has just come.
+
+### Answering in the terminal
+
+- [ ] Ask for a command, and answer **No** (or press Esc) in the terminal: Island's banner and card go **at once**.
+- [ ] Ask for a command, and answer **Yes** in the terminal instead: Island's card stays until the command finishes, then goes (known limit: Claude Code does not tell Island you answered Yes). Try it with something that takes a while (`sleep 20`): the card stays about 20 seconds after the Yes. Pressing Allow on that old card afterwards does nothing and breaks nothing.
+- [ ] **A late click after a terminal Yes.** Say **Yes** in the terminal to a long-running command (`sleep 20`) while Island's card is still up, then click **Allow** or **Deny** on that card before the command ends: nothing bad happens (the card goes; Claude Code ignores the late answer, the command is not run twice or stopped, and the terminal asks nothing more).
+- [ ] Ask for a command that will fail (for example `ls /no/such/folder`), and answer **Yes** in the terminal: the command fails, and Island's card clears (a failed command clears it as a finished one does).
+- [ ] A new prompt typed in that session (or the end of its turn) clears the old cards of that session too.
+
+### Questions
+
+- [ ] Ask Claude Code to ask you a multiple-choice question with one part and one choice (for example "ask me, with your question tool, whether I prefer red or blue"). The banner shows the question and **one button per option**, never Allow or Deny. Click an option: Claude Code carries on with that answer and the terminal does not ask again. The same buttons are in the Agents tab.
+- [ ] A question with several parts, or one that lets you pick several answers: the banner and the tab show only the question and the words "Answer this one in the terminal.", with no option buttons and no Allow or Deny.
+- [ ] A Claude Code running inside **tmux** (or over ssh), where Island cannot know which app to bring forward: its cards have the same buttons as any other. A finished banner for it still appears, but clicking it does nothing.
+
+### Two sessions, and several requests
+
+- [ ] Start two sessions in two different folders and make both ask, one right after the other. The first banner stays and says "+1 waiting"; when it goes the second one gets its turn. The tab lists both, newest first, each with its own session name and folder, the badge says 2, and the banners of the two sessions usually have different coloured bars (there are 8 colours, so two sessions can share one). Answering one answers **only that session** (the other is still waiting in its terminal); there is no way to answer the wrong one.
+- [ ] Right after the first request is answered (or a new one arrives), a click on the buttons within about 0.7 seconds does nothing; the next click works.
+- [ ] One session making two requests at once (ask for two commands in parallel): two cards, each with its own buttons; answering one does not answer or clear the other.
+- [ ] The session's name is its title (`/rename` or `--name`, else the automatic title), else the name of its folder. Rename a session and make a new request: the new name shows.
+
+### How long a banner stays
+
+- [ ] Do not answer: the banner leaves after about **30 seconds** (a calendar alert leaves after 10). The request is **still in the Agents tab** and counted in the tab's badge, and answering it there still works.
+- [ ] **Rest the pointer on a banner for over 30 seconds**: it stays. About 30 seconds after the pointer leaves, it goes.
+- [ ] A request nobody answers for **about 10 minutes** disappears from Island and the terminal prompt appears (do this one once, with a book in your hand).
+
+### The finished banner
+
+- [ ] Ask for something that takes at least 20 seconds (for example "run `sleep 25` and then say done"), then switch to **another app** (not the terminal) before it ends: a banner with a **green tick** and "<session name> finished" appears for about 10 seconds, and the tab lists it under "Recently finished".
+- [ ] **Click the finished banner**: the terminal (or editor) of that session comes to the front, once; the banner goes. Clicking its row in the tab does the same.
+- [ ] No finished banner when the session's own terminal is the app in front when the turn ends, and none for a quick reply (under about 20 seconds). A turn that ends while background work is still running is not announced as finished.
+- [ ] While a request is waiting, a finished banner shows "+N waiting", so it is not read as more finished turns.
+
+### The calendar alert comes first
+
+- [ ] **A real event alert, then a request.** Make a calendar event that starts about 10 minutes and 30 seconds from now: its alert appears about 30 seconds later and stays 10 seconds. The request must arrive **while the alert is on screen** (send Claude Code a request that needs a yes at about 5 seconds after the alert appears; if you send it earlier, the banner simply comes first, which is the other test below). Expected: the alert is seen first and not covered; the agent banner appears when the alert has gone (up to about 10 seconds). The request is in the tab and its badge meanwhile, not lost.
+- [ ] **The sample alert.** Start the test copy with `--debug-alert`: a sample alert appears that **stays until you click it** (it has no 10 second end). Send a request while it shows. Expected: the agent banner waits until you click the sample alert, or about 2 minutes (it tries every 2 seconds, 60 times, and then shows anyway); the request is in the tab meanwhile.
+- [ ] The other way round: with an agent banner up, an event alert that comes due waits for the banner to go, then shows.
+- [ ] Mission Control open when a request arrives: the banner waits until it is closed.
+
+### Long and odd commands
+
+- [ ] Ask Claude Code to run a command of a dozen lines. In the banner the command is in a box **four lines tall**, with a scroll bar, and under it **"Scroll for N more lines"**. The mouse wheel scrolls inside the box (try it with the island closed and open, and in the tab, where the box grows to six lines). A command that fits in the box has no note.
+- [ ] A command of `ls`, then about **80 blank lines**, then another command (for example `echo second`): the box shows `ls`, then one marker line (like "⋮ 80 blank lines ⋮") instead of the blank lines, then `echo second`; the second command can be read. To see what the marker is for, repeat it with a second command that looks dangerous but is inert, such as `rm -rf /tmp/agents-try/does-not-exist`, and press **Deny**: it must be visible, never hidden behind the blank lines. Never use a real dangerous command (such as `rm -rf ~`) for this: if Allow were pressed by mistake it would run.
+- [ ] A command such as `echo ok`, then **about 200 spaces**, then `; echo second`: the box says "Scroll for N more lines" (N is more than 0) and scrolling the box reveals `; echo second`. A very long run of spaces never makes the box look like the whole command when it is not.
+- [ ] **A long unbroken run with something glued after it** (letters joined by an invisible combining grapheme joiner, U+034F, which the text system will not break on its own). To make one: `python3 -c "print('Run exactly this with Bash: echo ok ' + 'x\u034f' * 200 + ';echo second')" | pbcopy` and paste it to Claude Code. The run **wraps onto several lines inside the box** (nothing runs off or is cut at the box's right edge), the box says **"Scroll for N more lines"**, and scrolling the box shows `;echo second` at the end. The same in the tab's row. Press **Deny**.
+- [ ] A command of about **5,000 characters** (to make one: `python3 -c "print('Run exactly this with Bash: echo ' + 'a'*5000)" | pbcopy` and paste it to Claude Code): there is **no Allow button**, in its place the words "Too long to review here. Deny it, or decide in the terminal.", and under the box "+N more characters". **Deny** works (the command does not run). A command of up to 4,000 characters still has Allow.
+- [ ] A session name with odd text in it (a very long name, or one with a line break or right-to-left letters, set with `/rename`): the banner never grows past its frame and the name is cut in one line.
+
+### Island goes away
+
+- [ ] With a request showing, **quit Island** from its menu: Claude Code's own prompt appears in the terminal at once and works. Do it again but with `kill -9` on the TEST COPY, by its process id (find it with `pgrep -fl -- '--support-dir /tmp/island-test'`, then `kill -9 <that number>`; never `pkill Island` or `killall Island`, which would also kill your real Island): same result.
+- [ ] With Island not running at all, ask for a command: Claude Code asks in the terminal as usual, with no wait and no error.
+- [ ] **Move the test copy** (rename it) or **delete the test copy** while it is connected (never your real app, and never `build/Island.app` itself): first `cp -R build/Island.app /tmp/Island-copy.app` and run THAT copy (`open -n /tmp/Island-copy.app --args --support-dir /tmp/island-test`), Connect in it and quit it, then rename or delete `/tmp/Island-copy.app`, then make Claude Code ask: it carries on with its terminal prompt, and prints no error that stops it. (The hook "fails open": a missing helper never blocks the agent.) Open Island from its new place: the tab says Needs repair until you press Repair.
+- [ ] Island started a moment after Claude Code asked: that request is not shown (Island never saw it) and the terminal prompt is the place to answer. Later requests are shown.
+
+### Runs that show nothing
+
+- [ ] `claude -p "run echo hi with Bash"` (add the same `--settings` file) while Island is connected: **no banner and no card**; the run goes on as it would without Island. Runs started with `claude -p` are ignored.
+
+### On other screens
+
+- [ ] With **two displays**: the banner shows on the island's own display, in the right place under the notch, not cut off, not on the other display.
+- [ ] On a Mac **without a notch** (or an external display only; on a Mac with a notch, start Island with `--simulate-no-notch` to see that layout): check that the banner shows where the island is (at the top, under the menu bar), is not cut off at the top or the sides, and every button works.
+- [ ] A very long command, a long session name and three options at the same time: nothing is cut at the edges of the banner and its buttons are all reachable.
+
+### Keyboard
+
+- [ ] With **Full Keyboard Access** on (System Settings > Keyboard), Tab does **not** reach the Agents tab's or the banner's buttons (Deny, Connect, Remove, Disconnect, the options, the finished rows). This is known and on purpose: Allow is for the pointer only; to answer without the pointer, use the terminal. Report it if you want it changed.
+
 ## Settings
 
 - [ ] Hover-open off: the island then needs a click. The close delay changes how fast it closes.

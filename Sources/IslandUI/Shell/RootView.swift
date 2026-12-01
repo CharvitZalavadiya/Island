@@ -2,8 +2,8 @@ import SwiftUI
 import IslandCore
 
 enum IslandMetrics {
-    /// Wide enough for every tab icon (12 at 34 pt, with the pin and the gear) with a little to spare: the tab bar needs 542 pt
-    /// of the content width, which is this width less the side padding.
+    /// Wide enough for every tab icon (14 at 28 pt, with the Max, Focus, pin and gear buttons) with a little to spare: the tab
+    /// bar needs 546 pt of the content width, which is this width less the side padding (556 pt).
     static let expandedSize = CGSize(width: 620, height: 330)
     /// The side of a tool tile on the Tools tab: the same as a mascot tile in the Focus tab.
     static let toolTile: CGFloat = 42
@@ -38,6 +38,8 @@ func tabView(for tab: IslandTab, services: IslandServices) -> some View {
         TeamsTab(controller: services.teams)
     case .browser:
         BrowserTab(controller: services.browser)
+    case .agents:
+        AgentsTab(controller: services.agents)
     case .tools:
         ToolsTab(controller: services.tools, nowPlaying: services.nowPlaying, trackpad: services.trackpad, appLock: services.appLock, settings: services.settings)
     }
@@ -46,6 +48,9 @@ func tabView(for tab: IslandTab, services: IslandServices) -> some View {
 struct RootView: View {
     @Bindable var model: IslandModel
     let services: IslandServices
+    /// The agent banner's click gate. One for the island's whole life, shared by the closed island's banner and the open
+    /// island's (or the focus card's): only one of them shows at a time, and each shuts it as it appears.
+    @State private var agentGate = AnswerGate()
 
     var body: some View {
         if model.isFocusView {
@@ -74,10 +79,18 @@ struct RootView: View {
         services.showSettings()
     }
 
-    /// An alert that arrives while the island is open sits over the top of it; clicking it dismisses it.
+    /// An agent's banner, wired to the controller, for the card the model shows.
+    private func agentBanner(_ card: AgentCard) -> AgentBanner {
+        AgentBanner.wired(card: card, more: model.agentMoreCount, gate: agentGate, agents: services.agents, model: model)
+    }
+
+    /// A banner that arrives while the island is open sits over the top of it. An agent's goes first (a calendar alert waits
+    /// for it, see `AlertScheduler`), and a click on it away from its buttons does nothing; clicking a calendar alert dismisses it.
     @ViewBuilder
     private func openAlert(topPadding: CGFloat) -> some View {
-        if let banner = model.alert {
+        if let card = model.agentBanner {
+            agentBanner(card).inOpenIsland(topPadding: topPadding)
+        } else if let banner = model.alert {
             AlertBanner(alert: banner, onJoin: { join($0) })
                 .padding(.horizontal, 14)
                 .padding(.vertical, 10)
@@ -94,9 +107,10 @@ struct RootView: View {
     @ViewBuilder
     private var islandBody: some View {
         let expanded = model.mode == .expanded
-        // While an event is announced the closed island is a small banner, shaped like the open one.
+        // While an agent asks, or an event is announced, the closed island is a small banner, shaped like the open one.
+        let agentCard = model.agentBanner
         let banner = model.alert
-        let radii = (expanded || banner != nil) ? NotchShape.expanded : NotchShape.collapsed
+        let radii = (expanded || agentCard != nil || banner != nil) ? NotchShape.expanded : NotchShape.collapsed
         ZStack(alignment: .top) {
             NotchShape(topRadius: radii.top, bottomRadius: radii.bottom)
                 .fill(Color.black)
@@ -114,6 +128,10 @@ struct RootView: View {
                 // jerky; closing never had the problem because the small wings are cheap to lay out.
                 .frame(width: model.contentSize.width, height: model.contentSize.height, alignment: .top)
                 .transition(.opacity)
+            } else if let agentCard {
+                // The panel lets clicks through to its buttons while it shows (see `IslandPanelController.shouldInterceptMouse`);
+                // hovering is still the panel's.
+                agentBanner(agentCard).inClosedIsland(topInset: model.topInset)
             } else if let banner {
                 // Clicks and hovering are handled by the panel (it catches the pointer while the island is closed).
                 AlertBanner(alert: banner, onJoin: { join($0) })

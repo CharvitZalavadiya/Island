@@ -55,15 +55,17 @@ private struct Rig {
     init(access: CalendarAccess = .authorized, events: [CalendarEvent] = []) {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("island-ui-tests-\(UUID().uuidString)")
         let settings = SettingsStore(store: FileStore(url: directory.appendingPathComponent("settings.json"), defaultValue: Settings()))
-        model = IslandModel(settings: settings)
+        let islandModel = IslandModel(settings: settings)
+        model = islandModel
         source = FakeCalendarSource(access, events: events)
         let flag = MissionControlFlag()
         missionControl = flag
         let clock = self.clock
         let timers = self.timers
+        // Whether an agent's banner is up is read from the model, exactly as IslandServices wires it.
         scheduler = AlertScheduler(
             source: source, model: model, now: { clock.now },
-            isMissionControlActive: { flag.active }, dismissAfter: 10,
+            isMissionControlActive: { flag.active }, isAgentBannerShowing: { islandModel.agentBanner != nil }, dismissAfter: 10,
             schedule: { date, action in timers.schedule(date, action) },
             wakeNotifications: wake)
     }
@@ -326,6 +328,123 @@ private func waitUntil(timeout: TimeInterval = 30, _ condition: @MainActor () ->
     rig.missionControl.active = false
     if let retry = rig.timers.active.first(where: { $0.date <= rig.clock.now }) { rig.timers.fire(retry) }
     #expect(rig.model.alert == nil)
+    rig.scheduler.stop()
+}
+
+// MARK: An agent's banner goes first
+
+/// A request from an agent, as the island's banner shows it (only whether one is up matters here).
+private func agentRequest() -> AgentCard {
+    AgentCard(id: "request", kind: .permission, session: AgentSessionInfo(sessionID: "s", cwd: "/tmp/work"), label: "work",
+              title: "wants to use Bash", detail: "touch a", connection: 1, createdAt: Date(timeIntervalSinceReferenceDate: 800_000_000))
+}
+
+@Test @MainActor func aCalendarAlertWaitsWhileAnAgentBannerIsUpAndShowsWhenItIsGone() throws {
+    let rig = Rig()
+    rig.source.events = [rig.event("a", minutesAway: 7)]
+    let request = agentRequest()
+    rig.model.showAgentBanner(request, more: 0)
+    rig.scheduler.start()
+    rig.timers.fire(try #require(rig.timers.active.first))
+    #expect(rig.model.alert == nil, "an agent's banner is up: the calendar alert waits")
+
+    // It tries again every two seconds while the agent's banner stays, and never touches that banner.
+    for _ in 0..<3 {
+        rig.clock.advance(2)
+        rig.timers.fire(try #require(rig.timers.timer(at: rig.clock.now)))
+        #expect(rig.model.alert == nil)
+    }
+    #expect(rig.model.agentBanner == request)
+
+    // The agent's banner goes: the next try shows the alert, with its usual ten seconds.
+    rig.clock.advance(2)
+    let retry = try #require(rig.timers.timer(at: rig.clock.now))
+    rig.model.dismissAgentBanner()
+    rig.timers.fire(retry)
+    #expect(rig.model.alert?.eventID == "a")
+    #expect(rig.timers.timer(at: rig.clock.now.addingTimeInterval(10)) != nil)
+    rig.scheduler.stop()
+}
+
+@Test @MainActor func agentBannersThatKeepComingNeverUseUpTheTriesTheAlertShowsWhenTheyAreGone() throws {
+    let rig = Rig()
+    rig.source.events = [rig.event("a", minutesAway: 200)]   // far enough that it never starts during the test
+    rig.model.showAgentBanner(agentRequest(), more: 0)
+    rig.scheduler.start()
+    rig.clock.advance(190 * 60)
+    rig.scheduler.reschedule()
+    // Five minutes of banners (a pointer resting on one, sessions asking in turn): far more than the sixty tries Mission Control gets.
+    var fires = 0
+    while let timer = rig.timers.active.first(where: { $0.date <= rig.clock.now }), fires < 150 {
+        rig.timers.fire(timer)
+        fires += 1
+        rig.clock.advance(2)
+    }
+    #expect(fires == 150, "it never stopped trying: \(fires) tries")
+    #expect(fires > 1 + AlertScheduler.maxRetries)
+    #expect(rig.model.alert == nil, "never over an agent's banner")
+    #expect(rig.timers.active.contains { $0.date == rig.clock.now }, "still waiting, the next try two seconds on")
+
+    // The banners are gone: the next try shows it, once, with its usual ten seconds.
+    rig.model.dismissAgentBanner()
+    rig.timers.fire(try #require(rig.timers.timer(at: rig.clock.now)))
+    #expect(rig.model.alert?.eventID == "a")
+    #expect(rig.timers.timer(at: rig.clock.now.addingTimeInterval(10)) != nil)
+    rig.scheduler.dismissNow()
+    rig.scheduler.reschedule()
+    #expect(rig.model.alert == nil && rig.timers.active.allSatisfy { $0.date >= rig.at(1) }, "announced once, never again")
+    rig.scheduler.stop()
+}
+
+@Test @MainActor func anAlertWaitingBehindAgentBannersIsNotShownOnceTheEventHasStarted() throws {
+    let rig = Rig()
+    rig.source.events = [rig.event("a", minutesAway: 7)]
+    rig.model.showAgentBanner(agentRequest(), more: 0)
+    rig.scheduler.start()
+    // Banners all the way to the start (7 minutes: 210 tries), and then some.
+    var fires = 0
+    while let timer = rig.timers.active.first(where: { $0.date <= rig.clock.now }), fires < 400 {
+        rig.timers.fire(timer)
+        fires += 1
+        rig.clock.advance(2)
+    }
+    #expect(fires >= 210 && fires < 400, "it waited until the event began, then stopped: \(fires) tries")
+    #expect(rig.model.alert == nil)
+    // Nothing more is planned for it: the banners going now does not bring a late reminder.
+    rig.model.dismissAgentBanner()
+    for timer in rig.timers.active where timer.date <= rig.clock.now.addingTimeInterval(60) { rig.timers.fire(timer) }
+    rig.scheduler.reschedule()
+    #expect(rig.model.alert == nil, "a meeting that has begun is not announced")
+    #expect(rig.timers.active.allSatisfy { $0.date >= rig.clock.now.addingTimeInterval(60 * 60) }, "only the slow re-plan is left")
+    rig.scheduler.stop()
+}
+
+@Test @MainActor func missionControlTriesStillRunOutWhenAnAgentBannerComesAndGoesBetweenThem() throws {
+    // The banner's waits are not counted, Mission Control's are: sixty of them, and the alert is dropped as before.
+    let rig = Rig()
+    rig.source.events = [rig.event("a", minutesAway: 200)]
+    rig.scheduler.start()
+    rig.clock.advance(190 * 60)
+    rig.scheduler.reschedule()
+    var fires = 0
+    var missionControlTries = 0
+    while let timer = rig.timers.active.first(where: { $0.date <= rig.clock.now }), fires < 400 {
+        // Every other try a banner is up instead of Mission Control.
+        let banner = fires % 2 == 1
+        rig.missionControl.active = !banner
+        if banner { rig.model.showAgentBanner(agentRequest(), more: 0) } else { rig.model.dismissAgentBanner() }
+        if !banner { missionControlTries += 1 }
+        rig.timers.fire(timer)
+        fires += 1
+        rig.clock.advance(2)
+    }
+    #expect(rig.model.alert == nil)
+    #expect(missionControlTries == 1 + AlertScheduler.maxRetries, "sixty-one Mission Control tries, the banner's not counted: \(missionControlTries)")
+    #expect(fires == 2 * AlertScheduler.maxRetries + 1, "\(fires)")
+    rig.missionControl.active = false
+    rig.model.dismissAgentBanner()
+    rig.scheduler.reschedule()
+    #expect(rig.timers.active.allSatisfy { $0.date >= rig.at(60) } && rig.model.alert == nil, "dropped: not announced late")
     rig.scheduler.stop()
 }
 

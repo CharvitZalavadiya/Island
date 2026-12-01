@@ -267,13 +267,22 @@ private final class Screen {
         // the card. (Small patches, buttons, keep the colour they began with.)
         for i in done.indices where done[i].maxX - done[i].minX + 1 >= 540 * Int(scale) {
             let box = done[i]
-            let x = min(box.minX + 6 * Int(scale), width - 1)
-            let spots = [0.25, 0.5, 0.75].map { fraction -> (Int, Int, Int) in
-                let y = min(box.top + Int(Double(box.bottom - box.top) * fraction), height - 1)
+            let x: Int = min(box.minX + 6 * Int(scale), width - 1)
+            var spots: [[Int]] = []
+            for fraction in [0.25, 0.5, 0.75] {
+                let offset: Int = Int(Double(box.bottom - box.top) * fraction)
+                let y: Int = min(box.top + offset, height - 1)
                 let p = data + y * stride + x * samples
-                return (Int(p[0]), Int(p[1]), Int(p[2]))
-            }.sorted { $0.0 + $0.1 + $0.2 < $1.0 + $1.1 + $1.2 }
-            (done[i].r, done[i].g, done[i].b) = spots[1]
+                spots.append([Int(p[0]), Int(p[1]), Int(p[2])])
+            }
+            spots.sort { (a: [Int], b: [Int]) -> Bool in
+                let sumA: Int = a[0] + a[1] + a[2]
+                let sumB: Int = b[0] + b[1] + b[2]
+                return sumA < sumB
+            }
+            done[i].r = spots[1][0]
+            done[i].g = spots[1][1]
+            done[i].b = spots[1][2]
         }
         return done.map {
             Patch(rect: CGRect(x: CGFloat($0.minX) / scale, y: CGFloat($0.top) / scale, width: CGFloat($0.maxX - $0.minX + 1) / scale,

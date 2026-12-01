@@ -1,5 +1,38 @@
 # Changelog
 
+## Unreleased
+
+- **Agents tab: answer Claude Code from the notch.** A new *Agents* tab (the fourteenth) follows Claude Code. When it needs your
+  permission to run something, a banner drops under the notch with the session's name and **Allow** and **Deny**; when it asks you
+  a question with one part and one choice, each option is a button and clicking one answers it; and when a long task (at least 20
+  seconds, in an app you are not looking at) finishes, a banner with a green tick appears for 10 seconds, and clicking it brings
+  that session's terminal forward. A permission or question banner stays about 30 seconds (it waits while the pointer is on it).
+  Everything that is still waiting is kept in the Agents tab, newest first, with the session's name on every card (its title, else
+  the folder's name) and the same buttons. An agent banner never covers a calendar alert: if one is on screen when a request
+  arrives, the banner waits for it (the request is already in the tab). The tab bar's buttons are now 2 points narrower (28
+  instead of 30) to make room for the new tab.
+- **Agents: nothing is turned on by itself, nothing is approved without a click, and it fails open.** **Connect Claude Code** in
+  the tab first shows exactly what it will add to Claude Code's settings, makes a backup of the file, and writes only after a
+  second click; every entry it adds is marked, **Disconnect** (it asks first) removes only those and never your own hooks, and a
+  settings file that does not parse is never overwritten. A copy of Island started with `--support-dir` uses a settings file of
+  its own in that folder instead of the real one. The small helper program Claude Code runs (inside the app) talks to a socket
+  that only your user can open (Island checks who is calling on every connection), and an answer goes only to the session that
+  asked. If Island is not running, quits or crashes, or the helper is missing, Claude Code asks in the terminal as it always did.
+  **Allow** is a deliberate click: it has no keyboard shortcut and is not the default button, and it ignores clicks for a moment
+  after anything on the card changes or a new request arrives, so a double-click cannot answer the next one. A command is shown in
+  a scrollable box (four lines tall in the banner, up to six in the tab) with a "Scroll for N more lines" note, and runs of three
+  or more blank lines are shown as one marker line so a command cannot hide behind them. **Allow is not offered for a command over
+  4,000 characters** (the box then shows the first 4,000 and says how many more there are; Deny remains). A request that nobody
+  answers is given up after about 10 minutes and the terminal prompt appears.
+- **Agents: limits for now.** Only Claude Code is supported. If you answer **Yes** in the terminal, Island's card stays until the
+  command finishes (Claude Code does not tell Island you answered); **No** and Esc clear it at once. Runs started with `claude -p`
+  show nothing. Only a question with one part and one choice can be answered from the notch; any other question shows only a note
+  to answer it in the terminal. The settings location follows `CLAUDE_CONFIG_DIR` only when Island is started from a terminal (an
+  Island opened from Finder or at login does not see it), and only when it is an absolute path; Island writes the settings file
+  with its keys in alphabetical order. For a file edit (the Edit and Write tools) the whole tool input is shown, file contents
+  included, so Allow is offered only when that is under 4,000 characters. Claude Code (2.1.323) briefly draws its own permission
+  or question dialog, for about a tenth of a second, before Island's answer closes it.
+
 ## 1.5.0
 
 - **App lock (Tools tab).** Choose apps that must ask for Touch ID or a password every time they are opened: a new *App lock*

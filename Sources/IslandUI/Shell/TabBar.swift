@@ -8,7 +8,7 @@ struct TabBar: View {
     var updateVersion: String?
 
     var body: some View {
-        // 13 tab icons and four buttons must fit the usual island's width (see IslandMetrics.expandedSize).
+        // 14 tab icons and four buttons must fit the usual island's width (see IslandMetrics.expandedSize).
         HStack(spacing: 3) {
             ForEach(model.orderedTabs, id: \.self) { tab in
                 Button {
@@ -16,13 +16,15 @@ struct TabBar: View {
                 } label: {
                     TabIcon(tab: tab)
                         .foregroundStyle(model.selectedTab == tab ? tab.color : Color.white.opacity(0.75))
-                        .frame(width: 30, height: 26)
+                        .frame(width: 28, height: 26)
                         .background(model.selectedTab == tab ? tab.color.opacity(0.2) : Color.clear, in: Capsule())
                         .contentShape(Capsule())
+                        // A count of what waits for the person: only drawn over the icon, so it never changes the bar's layout.
+                        .overlay(alignment: .topTrailing) { badge(for: tab) }
                 }
                 .buttonStyle(.plain)
                 .focusable(false)   // keyboard focus must never land on a tab by itself
-                .help(tab.title)
+                .help(help(for: tab))
             }
             Spacer(minLength: 0)
             // Max and Pin are about the island hanging from the notch; they mean nothing in focus mode.
@@ -84,8 +86,34 @@ struct TabBar: View {
         }
         .foregroundStyle(.white)
     }
-}
 
+    /// The count shown on a tab, if it has one: the Agents tab's waiting requests.
+    private func badgeText(for tab: IslandTab) -> String? {
+        tab == .agents ? AgentText.badgeText(pending: model.agentPendingCount) : nil
+    }
+
+    @ViewBuilder
+    private func badge(for tab: IslandTab) -> some View {
+        if let text = badgeText(for: tab) {
+            Text(text)
+                .font(.system(size: 9, weight: .bold))
+                .foregroundStyle(Color.black)
+                .lineLimit(1)
+                .fixedSize()
+                .padding(.horizontal, 4)
+                .frame(minWidth: 13, minHeight: 13)
+                .background(tab.color, in: Capsule())
+                .overlay(Capsule().strokeBorder(Color.black, lineWidth: 1.5))
+                .offset(x: 3, y: -2)
+                .allowsHitTesting(false)
+        }
+    }
+
+    private func help(for tab: IslandTab) -> String {
+        let waiting = badgeText(for: tab) == nil ? 0 : model.agentPendingCount
+        return waiting > 0 ? "\(tab.title): \(waiting) waiting" : tab.title
+    }
+}
 
 /// A tab's icon: its SF Symbol, or for GitHub the GitHub mark (there is no GitHub symbol in SF Symbols).
 struct TabIcon: View {

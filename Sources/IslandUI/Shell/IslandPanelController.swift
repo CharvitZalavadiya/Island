@@ -37,7 +37,9 @@ final class PanelContentView: NSView {
     var onDragEntered: (() -> Void)?
     var onDragExited: (() -> Void)?
     var onDropFiles: (([URL]) -> Void)?
-    /// While true (island collapsed) this view takes the mouse itself, so a click always reaches `onClick`.
+    /// While true (island collapsed, no agent banner) this view takes the mouse itself, so a click always reaches `onClick`.
+    /// See `IslandPanelController.shouldInterceptMouse`. The pointer's arrival and departure are reported either way: they come
+    /// from this view's own tracking area, which does not depend on hit testing.
     var interceptsMouse = false
 
     override init(frame frameRect: NSRect) {
@@ -86,6 +88,15 @@ final class PanelContentView: NSView {
 
     override func mouseDown(with event: NSEvent) { onClick?(); super.mouseDown(with: event) }
     override func rightMouseDown(with event: NSEvent) { onContextMenu?(event) }
+}
+
+/// What a click on the panel's own view does (see `IslandPanelController.clickAction`).
+enum IslandClick: Equatable {
+    /// Puts the calendar alert away.
+    case dismissAlert
+    /// Tells the state machine (which opens a closed island).
+    case open
+    case nothing
 }
 
 @MainActor
@@ -137,8 +148,9 @@ public final class IslandPanelController: NSObject {
         // background) and the mouse monitors (see `startPointerMonitoring`), which repair a state that has gone stale.
         // Before the island decides to open it checks whether Mission Control is on screen, because it must stay
         // closed there (the wings with the mascot and time may stay: they follow what is live, not the mode).
-        // The pointer over the island holds an event banner's countdown; a click on the closed island's banner
-        // dismisses it instead of opening the island.
+        // The pointer over the island holds an event banner's countdown (and an agent banner's); a click on the closed island's
+        // event banner dismisses it instead of opening the island. While an agent banner shows, clicks go to its buttons instead
+        // (see `shouldInterceptMouse`), so `onClick` is not reached.
         content.onPointerEntered = { [weak self] in self?.setPointerOverIsland(true) }
         content.onPointerExited = { [weak self] in
             guard let self else { return }
@@ -149,12 +161,15 @@ public final class IslandPanelController: NSObject {
         }
         content.onClick = { [weak self] in
             guard let self else { return }
+            // A click on an agent banner's background (handed on by the hosting view) stops here, before anything is asked.
+            guard Self.clickAction(mode: self.model.mode, hasAlert: self.model.alert != nil, hasAgentBanner: self.model.agentBanner != nil)
+                    != .nothing else { return }
             self.refreshSuspension()
-            if self.model.alert != nil, self.model.mode == .collapsed {
-                self.services.alerts.dismissNow()
-                return
+            switch Self.clickAction(mode: self.model.mode, hasAlert: self.model.alert != nil, hasAgentBanner: self.model.agentBanner != nil) {
+            case .dismissAlert: self.services.alerts.dismissNow()
+            case .open: self.send(.clicked)
+            case .nothing: break
             }
-            self.send(.clicked)
         }
         content.onContextMenu = { [weak self] event in self?.showContextMenu(for: event) }
         // Dragging files toward the notch opens the island on the Shelf tab (whatever tab it was on, even if it is
@@ -230,12 +245,17 @@ public final class IslandPanelController: NSObject {
         guard !model.isFocusView else { return }
         guard inside != pointerIsOverIsland else { return }
         pointerIsOverIsland = inside
+        // The pointer over the island holds a banner's countdown (a calendar alert's and an agent's), and lets it go on leaving.
         if inside {
             refreshSuspension()
             services.alerts.holdDismiss(true)
-            send(.pointerEntered)
+            services.agents.holdBanner(true)
+            // An agent's banner owns the pointer while it shows: hovering it only holds its countdown (so the person can read
+            // and answer), it must not open the whole island over the question.
+            if Self.hoverMayOpen(hasAgentBanner: model.agentBanner != nil) { send(.pointerEntered) }
         } else {
             services.alerts.holdDismiss(false)
+            services.agents.holdBanner(false)
             send(.pointerExited)
         }
     }
@@ -403,7 +423,10 @@ public final class IslandPanelController: NSObject {
         } else {
             switch model.mode {
             case .collapsed:
-                if model.alert != nil {
+                // An agent's banner goes before a calendar alert (the alert waits for it to go, see `AlertScheduler`).
+                if let card = model.agentBanner {
+                    frame = NotchGeometry.alertFrame(notch: notch, screenFrame: screen.frame, size: NotchGeometry.agentBannerSize(for: card))
+                } else if model.alert != nil {
                     frame = NotchGeometry.alertFrame(notch: notch, screenFrame: screen.frame, size: NotchGeometry.alertSize)
                 } else {
                     let wings = WingLayout.widths(for: model.activities)
@@ -419,17 +442,41 @@ public final class IslandPanelController: NSObject {
                 frame = NotchGeometry.expandedFrame(notch: notch, screenFrame: screen.frame, size: size)
             }
         }
-        content.interceptsMouse = model.mode == .collapsed && !model.isFocusView
+        content.interceptsMouse = Self.shouldInterceptMouse(mode: model.mode, isFocusView: model.isFocusView, hasAgentBanner: model.agentBanner != nil)
         if panel.frame != frame {
             setPanelFrame(frame)
         }
     }
 
-    /// Re-runs `modelDidChange` whenever the mode, the live activities or the settings change.
+    /// Whether the closed island takes every click itself (so a click opens it, or dismisses a calendar alert) instead of letting
+    /// SwiftUI have it. Not while an agent's banner shows: its Allow, Deny, option and X buttons must get their clicks, and a
+    /// click on the banner away from them does nothing (see `clickAction`).
+    nonisolated static func shouldInterceptMouse(mode: IslandMode, isFocusView: Bool, hasAgentBanner: Bool) -> Bool {
+        mode == .collapsed && !isFocusView && !hasAgentBanner
+    }
+
+    /// Whether the pointer reaching the island may open it. Not while an agent's banner shows (see `setPointerOverIsland`).
+    nonisolated static func hoverMayOpen(hasAgentBanner: Bool) -> Bool { !hasAgentBanner }
+
+    /// What a click that reaches the panel's own view (`PanelContentView.onClick`) does.
+    ///
+    /// The closed island takes every click itself: one on a calendar alert dismisses it, any other opens the island. While an
+    /// agent's banner shows, the island does not take clicks (they go to the banner's buttons), but the hosting view hands a click
+    /// that no button took (one on the banner's background) on to the panel's view all the same: that click does nothing, so it
+    /// neither opens the island under the pointer nor dismisses anything. On the open island a click is passed on as before (the
+    /// state machine ignores it).
+    nonisolated static func clickAction(mode: IslandMode, hasAlert: Bool, hasAgentBanner: Bool) -> IslandClick {
+        guard mode == .collapsed else { return .open }
+        if hasAgentBanner { return .nothing }
+        return hasAlert ? .dismissAlert : .open
+    }
+
+    /// Re-runs `modelDidChange` whenever the mode, the live activities, a banner or the settings change.
     private func observeModel() {
         withObservationTracking {
             _ = model.activities
             _ = model.alert
+            _ = model.agentBanner
             _ = model.mode
             _ = model.settings.settings
             _ = model.isPinned
@@ -480,9 +527,11 @@ public final class IslandPanelController: NSObject {
         return handler.handle(KeyPress(event), isTyping: IslandKeyboard.isTyping(panel.firstResponder))
     }
 
-    /// A click on the island (open, or closed and about to open) is the person being "in" it: it takes the keyboard.
+    /// A click on the island (open, or closed and about to open) is the person being "in" it: it takes the keyboard. A click on
+    /// a closed island's banner (a calendar alert, or an agent's Allow or Deny) does not: the person stays in their app.
     private func clickedIsland(_ event: NSEvent) {
-        guard event.window === panel, !model.isFocusView, model.mode == .expanded || model.alert == nil else { return }
+        guard event.window === panel, !model.isFocusView,
+              model.mode == .expanded || (model.alert == nil && model.agentBanner == nil) else { return }
         takeKeyboard()
     }
 

@@ -5,7 +5,8 @@ import IslandCore
 ///
 /// It always plans just the next announcement and keeps a single timer for it, so nothing runs in between. It plans
 /// again when the calendar changes, when the Mac wakes up and after each announcement. It announces nothing until the
-/// user has allowed calendar access, and never while Mission Control is on screen.
+/// user has allowed calendar access, and never while Mission Control is on screen or an agent's banner is up (the agent
+/// is waiting for an answer, so its banner goes first; the alert follows when it has gone).
 @MainActor
 final class AlertScheduler {
     /// Runs `action` at `date`; the returned closure cancels it. Tests pass their own.
@@ -16,7 +17,10 @@ final class AlertScheduler {
     /// With nothing to announce inside the horizon, look again after this long, so an event added for tomorrow is not
     /// missed on a Mac that is left running.
     static let replanInterval: TimeInterval = 12 * 3600
-    /// While Mission Control is up the announcement is retried every `retryInterval`, for at most `maxRetries` tries.
+    /// While Mission Control or an agent's banner is up the announcement is retried every `retryInterval`. Only Mission Control
+    /// counts against `maxRetries` (after that many tries it is dropped, as it always was). An agent's banner never uses the
+    /// tries up: banners can follow one another for minutes (a pointer resting on one, several sessions asking in turn), and a
+    /// meeting reminder must not be lost to them. That wait still ends: once the event has started, `fire` says nothing more.
     static let retryInterval: TimeInterval = 2
     static let maxRetries = 60
 
@@ -24,6 +28,7 @@ final class AlertScheduler {
     private let model: IslandModel
     private let now: () -> Date
     private let isMissionControlActive: () -> Bool
+    private let isAgentBannerShowing: () -> Bool
     private let dismissAfter: TimeInterval
     private let schedule: Schedule
     private let wakeNotifications: NotificationCenter
@@ -38,6 +43,7 @@ final class AlertScheduler {
         source: CalendarEventSource, model: IslandModel,
         now: @escaping () -> Date = Date.init,
         isMissionControlActive: @escaping () -> Bool = { MissionControl.isActive() },
+        isAgentBannerShowing: @escaping () -> Bool = { false },
         dismissAfter: TimeInterval = 10,
         schedule: @escaping Schedule = { date, action in AlertScheduler.systemSchedule(date, action) },
         wakeNotifications: NotificationCenter = NSWorkspace.shared.notificationCenter
@@ -46,6 +52,7 @@ final class AlertScheduler {
         self.model = model
         self.now = now
         self.isMissionControlActive = isMissionControlActive
+        self.isAgentBannerShowing = isAgentBannerShowing
         self.dismissAfter = dismissAfter
         self.schedule = schedule
         self.wakeNotifications = wakeNotifications
@@ -131,14 +138,17 @@ final class AlertScheduler {
 
     // MARK: Internals
 
+    /// `attempt` counts the tries made while Mission Control was up (the only wait that can give up).
     private func fire(_ event: CalendarEvent, attempt: Int) {
         cancelPlan = nil
         let current = now()
-        // A timer that fires for an event that was announced already, or has begun (the Mac slept), says nothing.
+        // A timer that fires for an event that was announced already, or has begun (the Mac slept, or it waited behind agent
+        // banners until then), says nothing. The planner never picks a started event again, so this also ends every wait.
         guard !alerted.contains(event.id), event.start > current else {
             reschedule()
             return
         }
+        // Mission Control on screen: try again shortly, and drop it after the last try, as before.
         if isMissionControlActive() {
             guard attempt < Self.maxRetries else {
                 alerted.insert(event.id)
@@ -147,6 +157,13 @@ final class AlertScheduler {
             }
             cancelPlan = schedule(current.addingTimeInterval(Self.retryInterval)) { [weak self] in
                 self?.fire(event, attempt: attempt + 1)
+            }
+            return
+        }
+        // An agent's banner up: try again shortly, for as long as it takes (the guard above ends it when the event starts).
+        if isAgentBannerShowing() {
+            cancelPlan = schedule(current.addingTimeInterval(Self.retryInterval)) { [weak self] in
+                self?.fire(event, attempt: attempt)
             }
             return
         }

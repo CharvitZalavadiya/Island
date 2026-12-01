@@ -1,5 +1,6 @@
 import Testing
 import CoreGraphics
+import Foundation
 @testable import IslandCore
 
 private let screen = CGRect(x: 0, y: 0, width: 1512, height: 982)
@@ -153,6 +154,38 @@ private func builtInNotch() -> CGRect {
     let frame = NotchGeometry.alertFrame(notch: notch, screenFrame: external, size: NotchGeometry.alertSize)
     #expect(frame.midX == external.midX)
     #expect(frame.maxY == external.maxY)
+}
+
+// MARK: The agent banner
+
+private func agentCard(_ kind: AgentCardKind, options: [String] = [], answerable: Bool = false) -> AgentCard {
+    AgentCard(id: "c", kind: kind, session: AgentSessionInfo(sessionID: "s", cwd: "/tmp/work"), label: "work", title: "t", detail: "d",
+              options: options, answerable: answerable, createdAt: Date(timeIntervalSinceReferenceDate: 800_000_000))
+}
+
+@Test func theAgentBannerIsSizedForWhatEachKindShows() {
+    // A permission request has room for four lines of its command and the line under them (how much more there is).
+    #expect(NotchGeometry.agentBannerSize(for: .permission) == CGSize(width: 440, height: 184))
+    #expect(NotchGeometry.agentBannerSize(for: .question) == CGSize(width: 440, height: 140))
+    #expect(NotchGeometry.agentBannerSize(for: .finished) == CGSize(width: 380, height: 104))
+    #expect(NotchGeometry.agentBannerSize(for: .finished) == NotchGeometry.alertSize, "a finished turn is as small as a calendar alert")
+    // Placed like the calendar alert: centred on the notch, flush with the top, on screen.
+    let frame = NotchGeometry.alertFrame(notch: builtInNotch(), screenFrame: screen, size: NotchGeometry.agentBannerSize(for: .permission))
+    #expect(frame.size == CGSize(width: 440, height: 184) && frame.midX == builtInNotch().midX && frame.maxY == screen.maxY)
+    #expect(screen.contains(frame))
+}
+
+@Test func anAnswerableQuestionWithMoreThanTwoOptionsGetsTheTallBanner() {
+    let tall = CGSize(width: 440, height: 170), short = CGSize(width: 440, height: 140)
+    #expect(NotchGeometry.agentBannerSize(for: agentCard(.permission)) == CGSize(width: 440, height: 184))
+    #expect(NotchGeometry.agentBannerSize(for: agentCard(.finished)) == CGSize(width: 380, height: 104))
+    #expect(NotchGeometry.agentBannerSize(for: agentCard(.question, options: ["A", "B"], answerable: true)) == short, "two options: one row")
+    #expect(NotchGeometry.agentBannerSize(for: agentCard(.question, options: ["A", "B", "C"], answerable: true)) == tall, "three: two rows")
+    #expect(NotchGeometry.agentBannerSize(for: agentCard(.question, options: ["A", "B", "C", "D"], answerable: true)) == tall)
+    #expect(NotchGeometry.agentBannerSize(for: agentCard(.question, options: (1...9).map(String.init), answerable: true)) == tall)
+    #expect(NotchGeometry.agentBannerSize(for: agentCard(.question, options: ["A", "B", "C", "D"], answerable: false)) == short,
+            "a question Island cannot answer shows no option buttons")
+    #expect(NotchGeometry.agentBannerSize(for: agentCard(.question)) == short)
 }
 
 // MARK: Focus mode

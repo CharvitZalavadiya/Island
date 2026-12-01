@@ -63,6 +63,7 @@ gear menu says when an update is waiting. Versions before 1.1.0 cannot update th
 | **Base64 & Cron** | Encode and decode, and explain a cron expression in words |
 | **Tools** | Now playing with controls, colour picker, a keyboard lock for cleaning, and trackpad gestures (*experimental: the trackpad is read through a macOS library that is not public*): slide one finger along an edge to change the volume, the screen's brightness or the keyboard light (the top edge starts as the keyboard light), or to skip through what is playing, and tap with three or four fingers, twice or three times, or tap and hold them still for a second, to copy, paste, take a screenshot, open an app, run a Shortcut (which can turn Do Not Disturb on or off), put the app you are in into full screen and back, lock the screen, start the screen saver and more. Both are on from the start; each has its own tile in the tab (*Slide gestures*, *Tap gestures*) that opens its settings in a popup. A third tile, *App lock*, makes apps you choose ask for Touch ID or a password when you open them: a cover Island puts over the app while it is in front, so it works only while Island runs, never freezes or quits an app, and goes away as soon as you quit Island or go to another app |
 | **Browser** | Tabs (down the side or along the top), bookmarks, ad blocking (YouTube included), tabs that sleep to save memory |
+| **Agents** | Follow Claude Code from the notch. When it needs a yes for a command, a banner drops under the notch with **Allow** and **Deny** (the command is shown in a box that scrolls), a question with one pick-one choice shows its options as buttons, and a green tick tells you a long task finished. The tab keeps everything that is waiting, with the session's name on every card and the same buttons. Claude Code only so far; you connect it yourself: Connect shows exactly what it will add first (see *Permissions and privacy*) |
 
 ## Permissions and privacy
 
@@ -81,6 +82,7 @@ Island asks only when you use a feature, and explains why:
   (GitHub: `repo`), and disconnect when you are done. Updating Island replaces only the app, never that folder, so you
   make a token once and the same one keeps working after every update (it is only asked for again if the service itself
   revokes it or it expires).
+- **Agents** changes Claude Code's settings file (`~/.claude/settings.json`, or the folder `CLAUDE_CONFIG_DIR` names when Island was started from a terminal) **only when you press Connect** in the Agents tab, after showing you exactly what it will add. It makes a backup of the file first, marks every entry it adds, and **Disconnect** removes only those entries, never yours. The program Claude Code runs talks to Island through a private socket that only your user can open, an answer goes only to the session that asked, and if Island is not running or quits, Claude Code asks in the terminal as usual. Nothing is ever allowed without your click, and nothing leaves your Mac.
 - There is **no analytics and no telemetry**. Island talks only to the services you connect (GitHub, Todoist, Microsoft),
   to the websites you open in its browser, to Apple for the speed test, and to GitHub to ask whether a newer version exists
   (about once a day; nothing about you or your Mac is sent; it can be switched off).
@@ -92,6 +94,7 @@ Island asks only when you use a feature, and explains why:
   ad blockers, so it will need updating from time to time.
 - **Now playing** uses a small helper that talks to a private part of macOS. It can stop working after a macOS update; the
   tile then says "Player unavailable".
+- **Agents** has limits you should know. It supports Claude Code only. If you answer a request with **Yes** in the terminal, its card stays in Island until the command finishes (Claude Code does not say when you answered; **No** or Esc clear the card at once). Runs started with `claude -p` show nothing. Only a question with one part and one choice can be answered from the notch; any other question is answered in the terminal. A command longer than 4,000 characters cannot be allowed from Island (Deny remains), because it cannot be read in full there. For a file edit (Claude Code's Edit and Write tools) the whole tool input is shown, file contents included, so Allow is only offered when that is under 4,000 characters; bigger edits are denied from the notch or decided in the terminal. Claude Code (2.1.323) briefly draws its own permission or question dialog, for about a tenth of a second, before Island's answer closes it.
 - An update **replaces the app and restarts it**. Because the app is signed without a paid Apple certificate, macOS may ask
   again for permissions (camera, calendar) after an update.
 

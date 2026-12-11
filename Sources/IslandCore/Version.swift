@@ -1,1 +1,1 @@
-public let islandVersion = "1.7.0"
+public let islandVersion = "1.7.1"

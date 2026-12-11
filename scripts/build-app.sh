@@ -6,6 +6,8 @@
 #                             The identity is remembered (build/.signing-identity) and used every time, because macOS keeps the
 #                             permissions you gave the app (calendar, camera, folders...) only for builds signed by the same one;
 #                             see scripts/signing-identity.sh.
+#   ISLAND_KEEP_SYMBOLS=1     do not strip the binaries (they carry the names of every internal function, which only a debugger or a
+#                             crash report reading a symbol table needs; it makes the app about 10 MB bigger per architecture)
 #   ISLAND_HARDENED=1         sign with the hardened runtime and Packaging/Island.entitlements (needed to notarize; only
 #                             useful with a "Developer ID Application" identity); the Agents helper gets the hardened runtime
 #                             without any entitlements
@@ -34,6 +36,20 @@ if [ ! -f "$BIN_DIR/island-hook" ]; then
 fi
 cp "$BIN_DIR/island-hook" "$APP/Contents/MacOS/island-hook"
 chmod 755 "$APP/Contents/MacOS/island-hook"
+
+# Leave out the names of the app's own internal functions: about 160,000 of them, two thirds of the file, and nothing looks them up at
+# run time (only the exported and imported names are kept, and `strip -x` keeps both: they are the same before and after). It must
+# happen before the SDK stamp and the signing, which cover the file.
+if [ "${ISLAND_KEEP_SYMBOLS:-0}" != "1" ]; then
+    STRIP_LOG="$(mktemp)"
+    # (strip says the signature is now invalid: it is, and is made again below.)
+    if ! strip -x "$APP/Contents/MacOS/Island" "$APP/Contents/MacOS/island-hook" 2>"$STRIP_LOG"; then
+        cat "$STRIP_LOG" >&2
+        echo "error: strip failed" >&2
+        exit 1
+    fi
+    rm -f "$STRIP_LOG"
+fi
 
 # macOS decides how an app looks (Liquid Glass sliders, switches, buttons, or the old flat style) from the SDK the app says it
 # was built with. A release build is linked through LTO, and with Xcode 27 the linker then writes the app's minimum macOS

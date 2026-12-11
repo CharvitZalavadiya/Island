@@ -18,10 +18,15 @@ cp -R build/Island.app "$STAGE/"
 ln -s /Applications "$STAGE/Applications"
 cp Packaging/ReadMeFirst.txt "$STAGE/READ ME FIRST.txt"
 
-# `diskutil image` only exists on newer macOS; older ones (a build machine, say) use hdiutil, which does the same.
-if ! diskutil image create from --format UDZO --volumeName Island "$STAGE" "$OUT"; then
+# ULMO (LZMA) packs the app a good deal smaller than the older UDZO; every macOS Island runs on (14.2 and later) opens it. If a build
+# machine cannot make one, the same image is made the older way. `diskutil image` only exists on newer macOS; older ones use hdiutil.
+make_image() {
+    local format="$1"
     rm -f "$OUT"
-    hdiutil create -srcfolder "$STAGE" -volname Island -format UDZO -ov "$OUT" >/dev/null
-fi
+    diskutil image create from --format "$format" --volumeName Island "$STAGE" "$OUT" >/dev/null 2>&1 \
+        || hdiutil create -srcfolder "$STAGE" -volname Island -format "$format" -ov "$OUT" >/dev/null 2>&1
+}
+make_image ULMO || make_image UDZO
+[ -f "$OUT" ] || { echo "error: could not make the disk image $OUT" >&2; exit 1; }
 rm -rf "$STAGE"
 echo "Built $OUT"

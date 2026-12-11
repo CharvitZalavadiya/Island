@@ -56,30 +56,33 @@ struct BrowserTab: View {
                 iconButton(controller.isLoading ? "xmark" : "arrow.clockwise", help: controller.isLoading ? "Stop" : "Reload", enabled: controller.hasPage) {
                     controller.reloadOrStop()
                 }
-                iconButton(
-                    controller.isCurrentBookmarked ? "star.fill" : "star",
-                    help: controller.isCurrentBookmarked ? "Remove this bookmark" : "Bookmark this page: a link on the new-tab page, never kept open",
-                    enabled: controller.isCurrentBookmarked || controller.currentURL != nil, tint: controller.isCurrentBookmarked ? IslandTheme.pin : nil
-                ) { controller.toggleBookmark() }
+                iconButton("house", help: "Home: back to the new-tab page", enabled: controller.hasPage || controller.isWaking) { controller.goHome() }
 
                 HStack(spacing: 6) {
                     Image(systemName: lockSymbol).font(.system(size: 10)).foregroundStyle(.white.opacity(0.5))
                     SearchField(
                         text: $controller.address, placeholder: "Search or type a web address",
-                        focusesOnAppear: controller.wantsAddressFocus, focusRequest: controller.addressFocusRequest,
-                        onSubmit: { controller.go(controller.address) },
+                        // The address bar takes the keyboard only when a new tab (or Home) asks for it: never just because the tab
+                        // came on screen. After Return or Escape it lets go, and the page gets the keyboard.
+                        focusesOnAppear: false, focusRequest: controller.addressFocusRequest,
+                        onSubmit: { controller.go(controller.address); controller.focusPageSoon() },
                         onCancel: { controller.resetAddress() },
+                        resignsOnSubmit: true, resignsOnCancel: true,
                         onEditingChanged: { controller.addressEditingChanged($0) })
                 }
                 .padding(.horizontal, 12)
                 .frame(height: 28)
                 .background(Color.white.opacity(0.1), in: Capsule())
 
+                iconButton("plus", help: "New tab", enabled: true) { controller.newTab() }
+                iconButton(
+                    controller.isCurrentBookmarked ? "star.fill" : "star",
+                    help: controller.isCurrentBookmarked ? "Remove this bookmark" : "Bookmark this page: a link on the new-tab page, never kept open",
+                    enabled: controller.isCurrentBookmarked || controller.currentURL != nil, tint: controller.isCurrentBookmarked ? IslandTheme.pin : nil
+                ) { controller.toggleBookmark() }
                 iconButton("arrow.up.right.square", help: "Open this page in your own browser", enabled: controller.currentURL != nil) {
                     controller.openInDefaultBrowser()
                 }
-                iconButton("plus", help: "New tab", enabled: true) { controller.newTab() }
-                iconButton("house", help: "Home: back to the new-tab page", enabled: controller.hasPage || controller.isWaking) { controller.goHome() }
                 Menu {
                     Button("Open in your own browser") { controller.openInDefaultBrowser() }
                         .disabled(controller.currentURL == nil)

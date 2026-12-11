@@ -182,7 +182,7 @@ private final class TestClock: @unchecked Sendable {
     let browser = makeBrowser()
     #expect(browser.webView == nil && !browser.hasPage)
     browser.start()                                            // the tab opens on a blank tab: the new-tab page, no web view yet
-    #expect(browser.webView == nil && !browser.hasPage && browser.wantsAddressFocus)
+    #expect(browser.webView == nil && !browser.hasPage)
     browser.go("127.0.0.1:\(port)/a")
     #expect(browser.webView != nil && browser.hasPage)
     #expect(browser.webView?.customUserAgent == BrowserController.userAgent)
@@ -365,7 +365,9 @@ private final class TestClock: @unchecked Sendable {
     browser.newTab()
     #expect(browser.tabs.open.count == 2 && browser.tabs.selected != first && browser.tabs.open.first?.id == first)
     #expect(!browser.hasPage && browser.address == "" && browser.addressFocusRequest == request + 1)
+    let afterNew = browser.addressFocusRequest
     browser.select(first)                                       // back to the first: its page is still there, still awake
+    #expect(browser.addressFocusRequest == afterNew)            // choosing a tab never takes the keyboard for the address bar
     #expect(browser.hasPage && browser.title == "Page A" && browser.address == "http://127.0.0.1:\(port)/a")
     #expect(browser.tabs.open.count == 1)                       // and the blank tab that was never used did not stay behind
 }
@@ -618,7 +620,7 @@ private final class TestClock: @unchecked Sendable {
     for entry in browser.tabs.open { browser.close(entry.id) }
     #expect(browser.tabs.open.count == 1)                       // only one tab...
     #expect(browser.tabs.open[0].url == nil && !browser.hasPage && browser.selectedPage?.webView == nil)   // ...blank, to search from
-    #expect(browser.wantsAddressFocus && browser.address == "")
+    #expect(browser.address == "")
     #expect(browser.tabs.bookmarks.count == 1)                  // and the bookmark is still one click away on that page
 
     browser.close(try #require(browser.tabs.selected))          // closing that last blank tab changes nothing the person can see
@@ -665,7 +667,7 @@ private final class TestClock: @unchecked Sendable {
     browser.goHome()
     #expect(browser.tabs.selected == tab && browser.tabs.open.count == 1)    // the same tab...
     #expect(!browser.hasPage && !browser.isAwake(tab) && browser.webView == nil)   // ...on the new-tab page, its page let go
-    #expect(browser.tabs.entry(tab)?.url == nil && browser.address == "" && browser.wantsAddressFocus)
+    #expect(browser.tabs.entry(tab)?.url == nil && browser.address == "")
     #expect(browser.addressFocusRequest == request + 1)                      // the address bar is ready to type in
     #expect(browser.tabs.bookmarks.count == 1)                               // and the bookmark is one click away
     #expect(makeBrowser(store: store).tabs.selectedEntry?.url == nil)        // it stays blank after a relaunch
@@ -852,4 +854,25 @@ private final class TestClock: @unchecked Sendable {
     #expect(await browserEventuallyAsking { await script(browser, "window.fetched ? 'yes' : 'no'") == "yes" })
     #expect(await script(browser, "typeof window.__islandAdBlock") == "boolean")
     #expect(await script(browser, "Object.keys(ytInitialPlayerResponse).join(',')") == "videoDetails")
+}
+
+
+@Test @MainActor func theAddressBarKeepsWhatWasSentWhenItLetsGoOfTheKeyboard() async throws {
+    let site = LocalSite()
+    let port = try await site.start()
+    defer { site.stop() }
+    let browser = makeBrowser()
+    browser.start()
+    let before = browser.addressFocusRequest
+    browser.start()                                                       // the tab coming on screen does not ask for the keyboard
+    #expect(browser.addressFocusRequest == before)
+    browser.address = "127.0.0.1:\(port)/a"
+    browser.addressEditingChanged(true)
+    browser.go(browser.address)
+    browser.addressEditingChanged(false)                                  // Return: the bar lets go
+    #expect(browser.address == "http://127.0.0.1:\(port)/a" && !browser.isEditingAddress)
+    browser.address = "typed but not sent"
+    browser.addressEditingChanged(true)
+    browser.addressEditingChanged(false)                                  // leaving without Return puts the page's address back
+    #expect(browser.address != "typed but not sent")
 }

@@ -17,6 +17,10 @@ struct SearchField: NSViewRepresentable {
     var onSubmit: () -> Void = {}
     /// Escape.
     var onCancel: () -> Void = {}
+    /// Let go of the keyboard after Return (the box stops showing its blinking cursor), for a box whose answer is shown elsewhere.
+    var resignsOnSubmit = false
+    /// Let go of the keyboard after Escape.
+    var resignsOnCancel = false
     /// The person started typing (true), or left the box (false). Not called for changes made in code.
     var onEditingChanged: (Bool) -> Void = { _ in }
 
@@ -83,10 +87,12 @@ struct SearchField: NSViewRepresentable {
         func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
             if selector == #selector(NSResponder.insertNewline(_:)) {
                 parent.onSubmit()
+                if parent.resignsOnSubmit { control.window?.makeFirstResponder(nil) }
                 return true
             }
             if selector == #selector(NSResponder.cancelOperation(_:)) {
                 parent.onCancel()
+                if parent.resignsOnCancel { control.window?.makeFirstResponder(nil) }
                 return true
             }
             return false

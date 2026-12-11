@@ -509,3 +509,88 @@ private let realReviews = #"[{"id": 2436955794, "user": {"login": "airspeedswift
         #expect(GitHubPullRequestReference.parse(text) == nil, "\(text)")
     }
 }
+
+
+// MARK: Merging and the discussion
+
+@Test func theMergeAndCommentRequestsAreExact() throws {
+    let repo = GitHubRepoRef(owner: "acme", name: "finance")
+    func sent(_ request: URLRequest) throws -> [String: Any] {
+        try #require(try JSONSerialization.jsonObject(with: request.httpBody ?? Data()) as? [String: Any])
+    }
+    let merge = GitHubRequests.mergePullRequest(token: "ghp_secret", repo, number: 1204, method: .squash, sha: "abc123")
+    #expect(merge.httpMethod == "PUT" && merge.url?.absoluteString == "https://api.github.com/repos/acme/finance/pulls/1204/merge")
+    #expect(try sent(merge)["merge_method"] as? String == "squash" && (try sent(merge))["sha"] as? String == "abc123")
+    #expect(String(data: merge.httpBody ?? Data(), encoding: .utf8)?.contains("ghp_secret") == false)
+    #expect(merge.value(forHTTPHeaderField: "Authorization") == "Bearer ghp_secret")
+    let plain = GitHubRequests.mergePullRequest(token: "t", repo, number: 1, method: .merge, sha: nil)
+    #expect(try sent(plain).count == 1 && (try sent(plain))["merge_method"] as? String == "merge")   // no empty sha sent
+    #expect(GitHubMergeMethod.allCases.map(\.rawValue) == ["merge", "squash", "rebase"])
+
+    #expect(GitHubRequests.issueComments(token: "t", repo, number: 7).url?.absoluteString
+        == "https://api.github.com/repos/acme/finance/issues/7/comments?per_page=100&page=1")
+    #expect(GitHubRequests.reviewComments(token: "t", repo, number: 7, page: 2).url?.absoluteString
+        == "https://api.github.com/repos/acme/finance/pulls/7/comments?per_page=100&page=2")
+}
+
+@Test func aMergeThatCannotHappenIsAReasonNotAServerError() {
+    let body = Data(#"{"message":"Pull Request is not mergeable"}"#.utf8)
+    #expect(GitHubError.from(status: 405, body: body, headers: [:]) == .validation("Pull Request is not mergeable"))
+    #expect(GitHubError.from(status: 409, body: Data(#"{"message":"Head branch was modified. Review and try the merge again."}"#.utf8), headers: [:])
+        == .validation("Head branch was modified. Review and try the merge again."))
+}
+
+@Test func theRepositoryDecidesWhichMergeMethodsAreOffered() throws {
+    #expect(GitHubDecoding.mergeMethods(fromRepo: Data(#"{"allow_merge_commit":true,"allow_squash_merge":false,"allow_rebase_merge":true}"#.utf8)) == [.merge, .rebase])
+    #expect(GitHubDecoding.mergeMethods(fromRepo: Data(#"{"allow_squash_merge":true,"allow_merge_commit":false,"allow_rebase_merge":false}"#.utf8)) == [.squash])
+    #expect(GitHubDecoding.mergeMethods(fromRepo: Data("{}".utf8)) == GitHubMergeMethod.allCases)                          // not said: all
+    #expect(GitHubDecoding.mergeMethods(fromRepo: Data("nonsense".utf8)) == GitHubMergeMethod.allCases)
+    #expect(GitHubDecoding.mergeMethods(fromRepo: Data(#"{"allow_merge_commit":false,"allow_squash_merge":false,"allow_rebase_merge":false}"#.utf8)) == GitHubMergeMethod.allCases)
+
+    try GitHubDecoding.mergeSucceeded(from: Data(#"{"sha":"x","merged":true,"message":"Pull Request successfully merged"}"#.utf8))
+    #expect(throws: GitHubError.validation("nope")) { try GitHubDecoding.mergeSucceeded(from: Data(#"{"merged":false,"message":"nope"}"#.utf8)) }
+    #expect(throws: GitHubError.unreadable) { try GitHubDecoding.mergeSucceeded(from: Data("[]".utf8)) }
+}
+
+@Test func aPullRequestsDetailsCarryItsHeadCommitReviewTextAndMergeMethods() throws {
+    let pull = Data(#"""
+    {"number":5,"title":"T","html_url":"https://github.com/acme/app/pull/5","state":"open","head":{"ref":"f","sha":"deadbeef"},"base":{"ref":"main","repo":{"full_name":"acme/app"}},"user":{"login":"a"}}
+    """#.utf8)
+    let reviews = Data(#"[{"id":1,"user":{"login":"priya"},"state":"CHANGES_REQUESTED","body":"  Add a test.\n","submitted_at":"2026-12-01T10:00:00Z"}]"#.utf8)
+    let repo = Data(#"{"allow_merge_commit":true,"allow_squash_merge":true,"allow_rebase_merge":false}"#.utf8)
+    let details = try GitHubDecoding.pullRequestDetails(pull: pull, reviews: reviews, repo: repo)
+    #expect(details.headSHA == "deadbeef" && details.mergeMethods == [.merge, .squash])
+    #expect(details.reviews.first?.body == "Add a test.")
+    #expect(try GitHubDecoding.pullRequestDetails(pull: pull, reviews: reviews).mergeMethods == GitHubMergeMethod.allCases)   // no repository answer: all
+}
+
+@Test func commentsAreReadWithTheirAuthorTextAndPlace() throws {
+    let conversation = Data(#"[{"id":7,"user":{"login":"ravi"},"body":" Is this safe? ","created_at":"2026-12-01T09:00:00Z"},{"id":8,"body":"no author"}]"#.utf8)
+    let items = try GitHubDecoding.issueComments(from: conversation)
+    #expect(items.count == 1 && items[0].id == "comment-7" && items[0].kind == .comment && items[0].body == "Is this safe?" && items[0].date != nil)
+
+    let code = Data(#"[{"id":9,"user":{"login":"sam"},"body":"nit","path":"A/B.swift","line":12,"created_at":"2026-12-01T09:30:00Z"},{"id":10,"user":{"login":"sam"},"body":"old","path":"C.swift","line":null,"original_line":3},{"id":11,"user":{"login":"sam"},"body":"no path"}]"#.utf8)
+    let inline = try GitHubDecoding.reviewComments(from: code)
+    #expect(inline.map(\.id) == ["inline-9", "inline-10"])
+    #expect(inline[0].kind == .inline(path: "A/B.swift", line: 12) && inline[1].kind == .inline(path: "C.swift", line: 3))
+    #expect(throws: GitHubError.unreadable) { try GitHubDecoding.issueComments(from: Data("{}".utf8)) }
+}
+
+@Test func theTimelineIsOldestFirstAndLeavesOutReviewsThatSayNothing() {
+    let t0 = Date(timeIntervalSince1970: 1_000), t1 = Date(timeIntervalSince1970: 2_000), t2 = Date(timeIntervalSince1970: 3_000)
+    let reviews = [
+        GitHubReview(id: 1, authorLogin: "a", verdict: .approved, submittedAt: t2),                       // no words, but the verdict is the point
+        GitHubReview(id: 2, authorLogin: "b", verdict: .commented, submittedAt: t0, body: "  "),           // nothing: only carries code comments
+        GitHubReview(id: 3, authorLogin: "c", verdict: .commented, submittedAt: t0, body: "Some thoughts"),
+        GitHubReview(id: 4, authorLogin: "d", verdict: .dismissed, submittedAt: t0, body: "old"),
+        GitHubReview(id: 5, authorLogin: "e", verdict: .pending, submittedAt: nil, body: "draft"),
+    ]
+    let comments = [
+        GitHubDiscussionItem(id: "comment-1", kind: .comment, authorLogin: "f", body: "hi", date: t1),
+        GitHubDiscussionItem(id: "inline-1", kind: .inline(path: "x", line: nil), authorLogin: "g", body: "undated", date: nil),
+    ]
+    let timeline = GitHubDiscussionItem.timeline(reviews: reviews, comments: comments)
+    #expect(timeline.map(\.id) == ["review-3", "comment-1", "review-1", "inline-1"])                    // undated last
+    #expect(timeline.first?.kind == .reviewed && timeline[2].kind == .approved && timeline[2].body.isEmpty)
+    #expect(GitHubDiscussionItem.timeline(reviews: [], comments: []).isEmpty)
+}

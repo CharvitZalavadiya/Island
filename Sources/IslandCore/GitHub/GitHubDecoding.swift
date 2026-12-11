@@ -20,9 +20,13 @@ public enum GitHubDecoding {
         var pushedAt: String?
         var description: String?
         var hasPullRequests: Bool?
+        var allowMergeCommit: Bool?
+        var allowSquashMerge: Bool?
+        var allowRebaseMerge: Bool?
 
         enum CodingKeys: String, CodingKey {
             case id, name, owner, archived, disabled, permissions, description
+            case allowMergeCommit = "allow_merge_commit", allowSquashMerge = "allow_squash_merge", allowRebaseMerge = "allow_rebase_merge"
             case fullName = "full_name", defaultBranch = "default_branch", isPrivate = "private"
             case pushedAt = "pushed_at", hasPullRequests = "has_pull_requests"
         }
@@ -53,6 +57,7 @@ public enum GitHubDecoding {
 
     private struct WireRef: Decodable {
         var ref: String?
+        var sha: String?
         var repo: WireRepoName?
     }
     private struct WireRepoName: Decodable {
@@ -64,6 +69,19 @@ public enum GitHubDecoding {
         var mergedAt: String?
         enum CodingKeys: String, CodingKey { case htmlUrl = "html_url", mergedAt = "merged_at" }
     }
+
+    private struct WireComment: Decodable {
+        var id: Int?
+        var user: WireOwner?
+        var body: String?
+        var createdAt: String?
+        var path: String?
+        var line: Int?
+        var originalLine: Int?
+        enum CodingKeys: String, CodingKey { case id, user, body, path, line, createdAt = "created_at", originalLine = "original_line" }
+    }
+
+    private struct WireMerge: Decodable { var merged: Bool?; var message: String? }
 
     /// A pull request, from the pull request calls (head and base) or from search (a repository link instead).
     private struct WirePull: Decodable {
@@ -98,8 +116,9 @@ public enum GitHubDecoding {
         var id: Int?
         var user: WireOwner?
         var state: String?
+        var body: String?
         var submittedAt: String?
-        enum CodingKeys: String, CodingKey { case id, user, state, submittedAt = "submitted_at" }
+        enum CodingKeys: String, CodingKey { case id, user, state, body, submittedAt = "submitted_at" }
     }
 
     private struct WireSearch: Decodable { var items: [WirePull]? }
@@ -210,14 +229,57 @@ public enum GitHubDecoding {
     }
 
     /// One pull request with the numbers and description the review panel shows, and its reviews.
-    public static func pullRequestDetails(pull: Data, reviews: Data) throws -> GitHubPullRequestDetails {
+    /// The ways a repository lets a pull request be merged. A flag GitHub left out counts as allowed, and so does everything if the
+    /// repository seems to allow nothing (GitHub itself then refuses with a reason, which is better than a button that never works).
+    public static func mergeMethods(fromRepo data: Data) -> [GitHubMergeMethod] {
+        guard let wire = try? JSONDecoder().decode(WireRepo.self, from: data) else { return GitHubMergeMethod.allCases }
+        let allowed = GitHubMergeMethod.allCases.filter { method in
+            switch method {
+            case .merge: wire.allowMergeCommit ?? true
+            case .squash: wire.allowSquashMerge ?? true
+            case .rebase: wire.allowRebaseMerge ?? true
+            }
+        }
+        return allowed.isEmpty ? GitHubMergeMethod.allCases : allowed
+    }
+
+    /// Whether GitHub says the pull request was merged (the answer to the merge call).
+    public static func mergeSucceeded(from data: Data) throws {
+        guard let wire = try? JSONDecoder().decode(WireMerge.self, from: data) else { throw GitHubError.unreadable }
+        guard wire.merged == true else { throw GitHubError.validation(wire.message ?? "GitHub did not merge the pull request.") }
+    }
+
+    /// The comments of a pull request's conversation.
+    public static func issueComments(from data: Data) throws -> [GitHubDiscussionItem] {
+        guard let wires = try? JSONDecoder().decode([WireComment].self, from: data) else { throw GitHubError.unreadable }
+        return wires.compactMap { wire in
+            guard let id = wire.id, let login = wire.user?.login else { return nil }
+            return GitHubDiscussionItem(
+                id: "comment-\(id)", kind: .comment, authorLogin: login,
+                body: (wire.body ?? "").trimmingCharacters(in: .whitespacesAndNewlines), date: wire.createdAt.flatMap(date))
+        }
+    }
+
+    /// The comments left on lines of code.
+    public static func reviewComments(from data: Data) throws -> [GitHubDiscussionItem] {
+        guard let wires = try? JSONDecoder().decode([WireComment].self, from: data) else { throw GitHubError.unreadable }
+        return wires.compactMap { wire in
+            guard let id = wire.id, let login = wire.user?.login, let path = wire.path else { return nil }
+            return GitHubDiscussionItem(
+                id: "inline-\(id)", kind: .inline(path: path, line: wire.line ?? wire.originalLine), authorLogin: login,
+                body: (wire.body ?? "").trimmingCharacters(in: .whitespacesAndNewlines), date: wire.createdAt.flatMap(date))
+        }
+    }
+
+    public static func pullRequestDetails(pull: Data, reviews: Data, repo: Data? = nil) throws -> GitHubPullRequestDetails {
         guard let wire = try? JSONDecoder().decode(WirePull.self, from: pull), let basic = Self.pull(from: wire) else {
             throw GitHubError.unreadable
         }
         return GitHubPullRequestDetails(
             pullRequest: basic, body: wire.body ?? "", commits: wire.commits ?? 0, changedFiles: wire.changedFiles ?? 0,
             additions: wire.additions ?? 0, deletions: wire.deletions ?? 0, hasConflicts: wire.mergeable == false,
-            reviews: try self.reviews(from: reviews))
+            reviews: try self.reviews(from: reviews), headSHA: wire.head?.sha,
+            mergeMethods: repo.map(mergeMethods(fromRepo:)) ?? GitHubMergeMethod.allCases)
     }
 
     public static func reviews(from data: Data) throws -> [GitHubReview] {
@@ -242,7 +304,9 @@ public enum GitHubDecoding {
         case "PENDING": .pending
         default: .commented
         }
-        return GitHubReview(id: id, authorLogin: login, verdict: verdict, submittedAt: wire.submittedAt.flatMap(date))
+        return GitHubReview(
+            id: id, authorLogin: login, verdict: verdict, submittedAt: wire.submittedAt.flatMap(date),
+            body: (wire.body ?? "").trimmingCharacters(in: .whitespacesAndNewlines))
     }
 
     public static func pullRequests(from data: Data) throws -> [GitHubPullRequest] {

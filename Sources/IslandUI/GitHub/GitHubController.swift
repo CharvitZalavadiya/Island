@@ -51,6 +51,23 @@ final class GitHubController {
         case failed
     }
 
+    /// The comments on the open pull request (the conversation and the ones on code), as the review panel loads them when there is
+    /// room to show them.
+    enum ReviewComments: Equatable {
+        case idle
+        case loading
+        case loaded([GitHubDiscussionItem])
+        case failed
+    }
+
+    /// Where merging the open pull request stands.
+    enum Merge: Equatable {
+        case idle
+        case merging
+        /// Merged (and how).
+        case done(GitHubMergeMethod)
+    }
+
     enum Creation: Equatable {
         case idle
         case creating
@@ -130,8 +147,14 @@ final class GitHubController {
     /// What the person has written to go with the review (required to request changes).
     var reviewComment = ""
     private(set) var reviewSubmission: ReviewSubmission = .idle
+    private(set) var reviewComments: ReviewComments = .idle
+    private(set) var merge: Merge = .idle
+    /// How the person chose to merge. Every pull request opens on a plain merge commit.
+    var mergeMethod: GitHubMergeMethod = .merge
     /// The action pressed once and waiting for the second press that sends it. It lapses by itself.
     private(set) var confirming: GitHubReviewEvent?
+    /// Merge, pressed once and waiting for the second press. It lapses by itself, like `confirming`.
+    private(set) var confirmingMerge = false
     @ObservationIgnored private var reviewGeneration = 0
     @ObservationIgnored private var confirmationGeneration = 0
     @ObservationIgnored private let confirmationSeconds: TimeInterval
@@ -639,8 +662,11 @@ final class GitHubController {
         reviewTarget = pullRequest
         reviewDetails = nil
         reviewFiles = .idle
+        reviewComments = .idle
         reviewComment = ""
         reviewSubmission = .idle
+        merge = .idle
+        mergeMethod = .merge
         clearConfirmation()
         message = nil
         guard connection == .connected, let token else { return }
@@ -684,8 +710,10 @@ final class GitHubController {
         reviewTarget = nil
         reviewDetails = nil
         reviewFiles = .idle
+        reviewComments = .idle
         reviewComment = ""
         reviewSubmission = .idle
+        merge = .idle
         isLoadingReview = false
         clearConfirmation()
     }
@@ -697,6 +725,7 @@ final class GitHubController {
         guard event != .comment else { return await submitReview(event) }
         if confirming == event { return await submitReview(event) }
         confirming = event
+        confirmingMerge = false
         confirmationGeneration += 1
         let generation = confirmationGeneration
         Task { @MainActor in
@@ -705,8 +734,123 @@ final class GitHubController {
         }
     }
 
+    // MARK: Merging
+
+    /// The way the next merge will be done: the person's pick, or the first the repository allows if it does not allow that one.
+    var effectiveMergeMethod: GitHubMergeMethod {
+        let allowed = reviewDetails?.mergeMethods ?? GitHubMergeMethod.allCases
+        return allowed.contains(mergeMethod) ? mergeMethod : (allowed.first ?? .merge)
+    }
+
+    /// Why Merge is not possible here, if it is not. Nil while it is (GitHub may still refuse, for rules only it knows about, and then
+    /// says why). Nothing is said before the pull request has loaded: the button just waits.
+    var mergeBlockReason: String? {
+        guard let details = reviewDetails else { return nil }
+        let pull = details.pullRequest
+        switch pull.state {
+        case .merged: return "This pull request is already merged."
+        case .closed: return "This pull request is closed."
+        case .open: break
+        }
+        if pull.isDraft { return "This pull request is a draft. Mark it ready for review on GitHub first." }
+        if details.hasConflicts || reviewTarget?.hasConflicts == true { return "This pull request has conflicts with its base branch. Resolve them first." }
+        return nil
+    }
+
+    /// Whether Merge can be pressed now: the pull request is loaded and open, and nothing else is being sent.
+    var canMerge: Bool {
+        guard connection == .connected, reviewTarget != nil, reviewDetails != nil, mergeBlockReason == nil else { return false }
+        if merge == .merging { return false }
+        if case .submitting = reviewSubmission { return false }
+        return true
+    }
+
+    /// A press on Merge. It changes the base branch for the whole team, so the first press only asks "Sure?"; the second (within a few
+    /// seconds) merges.
+    func pressMergeButton() async {
+        guard canMerge else { return }
+        if confirmingMerge { return await mergePullRequest() }
+        confirming = nil
+        confirmingMerge = true
+        confirmationGeneration += 1
+        let generation = confirmationGeneration
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: UInt64(confirmationSeconds * 1_000_000_000))
+            if generation == confirmationGeneration { confirmingMerge = false }
+        }
+    }
+
+    private func mergePullRequest() async {
+        guard canMerge, let token, let target = reviewTarget, let details = reviewDetails else { return }
+        let generation = reviewGeneration
+        let method = effectiveMergeMethod
+        let repo = GitHubRepoRef(fullName: target.repoFullName)
+        clearConfirmation()
+        merge = .merging
+        message = nil
+        do {
+            try await api.mergePullRequest(token: token, repo, number: target.number, method: method, sha: details.headSHA)
+            guard generation == reviewGeneration else { return }
+            merge = .done(method)
+            if var current = reviewDetails {
+                current.pullRequest.state = .merged
+                reviewDetails = current
+            }
+            reviewTarget?.state = .merged
+            await refreshLists()   // it is no longer open, so it leaves the lists
+        } catch is CancellationError {
+            if generation == reviewGeneration { merge = .idle }
+        } catch {
+            guard generation == reviewGeneration else { return }
+            merge = .idle
+            handle(error, doing: "merge the pull request")
+            // GitHub says the branch moved on, or the rules are not met: look again, so the next press names the newest commit.
+            if case GitHubError.validation = error { await reloadReviewDetails(generation: generation) }
+        }
+    }
+
+    /// Reads the open pull request again (quietly: what is shown stays until the new answer is there, and no message is raised).
+    private func reloadReviewDetails(generation: Int) async {
+        guard let token, let target = reviewTarget else { return }
+        guard let fresh = try? await api.pullRequestDetails(token: token, GitHubRepoRef(fullName: target.repoFullName), number: target.number),
+              generation == reviewGeneration else { return }
+        reviewDetails = fresh
+    }
+
+    // MARK: Reading the discussion
+
+    /// Everything said on the open pull request, oldest first: the reviews (from its details) and the comments.
+    var reviewDiscussion: [GitHubDiscussionItem] {
+        let comments: [GitHubDiscussionItem]
+        if case .loaded(let items) = reviewComments { comments = items } else { comments = [] }
+        return GitHubDiscussionItem.timeline(reviews: reviewDetails?.reviews ?? [], comments: comments)
+    }
+
+    /// Loads the comments of the open pull request, once. The review panel asks when it is big enough to show them (Max and focus
+    /// mode), like the changed files.
+    func loadReviewComments() async {
+        guard connection == .connected, let token, let target = reviewTarget else { return }
+        switch reviewComments {
+        case .loading, .loaded: return
+        case .idle, .failed: break
+        }
+        let generation = reviewGeneration
+        reviewComments = .loading
+        do {
+            let items = try await api.pullRequestComments(token: token, GitHubRepoRef(fullName: target.repoFullName), number: target.number)
+            guard generation == reviewGeneration else { return }
+            reviewComments = .loaded(items)
+        } catch is CancellationError {
+            if generation == reviewGeneration { reviewComments = .idle }
+        } catch {
+            guard generation == reviewGeneration else { return }
+            reviewComments = .failed   // the reviews still show; the panel says the comments could not be loaded
+        }
+    }
+
     private func clearConfirmation() {
         confirming = nil
+        confirmingMerge = false
         confirmationGeneration += 1
     }
 
@@ -960,8 +1104,10 @@ final class GitHubController {
         reviewTarget = nil
         reviewDetails = nil
         reviewFiles = .idle
+        reviewComments = .idle
         reviewComment = ""
         reviewSubmission = .idle
+        merge = .idle
         isLoadingReview = false
         reviewGeneration += 1
         clearConfirmation()

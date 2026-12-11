@@ -181,6 +181,30 @@ public enum GitHubRequests {
         return request
     }
 
+    /// Merges a pull request. This changes the base branch for everyone, so Island only sends it after the person pressed the button
+    /// twice. `sha` is the commit that was looked at: if the branch has moved on since, GitHub refuses instead of merging something new.
+    public static func mergePullRequest(
+        token: String, _ repo: GitHubRepoRef, number: Int, method: GitHubMergeMethod, sha: String?
+    ) -> URLRequest {
+        var request = request("/repos/\(repo.owner)/\(repo.name)/pulls/\(number)/merge", token: token, query: [])
+        request.httpMethod = "PUT"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        var payload: [String: Any] = ["merge_method": method.rawValue]
+        if let sha, !sha.isEmpty { payload["sha"] = sha }
+        request.httpBody = try? JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys])
+        return request
+    }
+
+    /// The comments in a pull request's conversation (not the ones on code), oldest first.
+    public static func issueComments(token: String, _ repo: GitHubRepoRef, number: Int, page: Int = 1) -> URLRequest {
+        get("/repos/\(repo.owner)/\(repo.name)/issues/\(number)/comments", token: token, query: [("per_page", "100"), ("page", String(page))])
+    }
+
+    /// The comments left on lines of code in a pull request, oldest first.
+    public static func reviewComments(token: String, _ repo: GitHubRepoRef, number: Int, page: Int = 1) -> URLRequest {
+        get("/repos/\(repo.owner)/\(repo.name)/pulls/\(number)/comments", token: token, query: [("per_page", "100"), ("page", String(page))])
+    }
+
     /// One pull request by its number, without the status (what to use if GraphQL cannot be).
     public static func pullRequest(token: String, _ repo: GitHubRepoRef, number: Int) -> URLRequest {
         get("/repos/\(repo.owner)/\(repo.name)/pulls/\(number)", token: token)
@@ -245,6 +269,9 @@ extension GitHubError {
             return .forbidden(message)
         case 404:
             return .notFound
+        case 405, 409:
+            // A merge that cannot happen (required checks or reviews missing, the branch changed since it was looked at).
+            return .validation(message ?? "GitHub refused the request.")
         case 422:
             return .validation(message ?? "GitHub refused the request.")
         default:

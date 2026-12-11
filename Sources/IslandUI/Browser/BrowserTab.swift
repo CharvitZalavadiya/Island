@@ -7,6 +7,11 @@ import IslandCore
 /// Max mode (the arrows in the island's tab bar) gives the page most of the screen.
 struct BrowserTab: View {
     @Bindable var controller: BrowserController
+    /// App lock, which may guard some websites: a page on one is covered by its card until the person has shown it is them.
+    var appLock: AppLockController?
+
+    /// The locked website that must ask before its page can be seen, if the page showing is on one.
+    private var lockedEntry: String? { appLock?.coveredEntry(for: controller.currentURL) }
 
     var body: some View {
         VStack(spacing: 8) {
@@ -16,7 +21,12 @@ struct BrowserTab: View {
             HStack(spacing: 8) {
                 if !controller.tabs.tabsOnTop, controller.tabs.sidebarOpen { BrowserSidebar(controller: controller) }
                 ZStack {
-                    if controller.hasPage, let page = controller.selectedPage {
+                    if let appLock, let entry = lockedEntry {
+                        // Not the page at all while it is covered: nothing of it is drawn, and it gets no keys.
+                        LockCardView(controller: appLock, site: entry)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background(Color(white: 0.05), in: RoundedRectangle(cornerRadius: 12))
+                    } else if controller.hasPage, let page = controller.selectedPage {
                         BrowserWebView(page: page)
                             .id(page.id)
                             .clipShape(RoundedRectangle(cornerRadius: 12))
@@ -35,8 +45,20 @@ struct BrowserTab: View {
         }
         .foregroundStyle(.white)
         // While this tab is not on screen (the island closed, or another tab chosen) its pages count down to sleep.
-        .onAppear { controller.setVisible(true) }
-        .onDisappear { controller.setVisible(false) }
+        .onAppear {
+            controller.setVisible(true)
+            appLock?.siteShown(controller.currentURL)
+        }
+        .onDisappear {
+            controller.setVisible(false)
+            appLock?.siteShown(nil)
+        }
+        // Another page (a link, a typed address, another tab) may be on a locked website, or be leaving one.
+        .onChange(of: controller.currentURL) { _, url in appLock?.siteShown(url) }
+        // A page that is covered stops playing: a locked site keeps no sound going behind its card.
+        .onChange(of: lockedEntry) { _, entry in
+            if entry != nil { controller.webView?.pauseAllMediaPlayback {} }
+        }
         .task { controller.start() }
     }
 

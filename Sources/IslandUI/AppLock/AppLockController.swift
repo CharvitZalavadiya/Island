@@ -48,8 +48,8 @@ protocol AppLockPresenting: AnyObject {
 ///    frozen, quit or changed (`AppLockWorkspace` cannot even do that), and nothing keeps running after Island.
 ///  - The cover is there only while the locked app is in front. Going to ANY other app (⌘Tab, the Dock, Force Quit), Esc, "Not
 ///    now", or the app quitting, removes it.
-///  - It has its own "Quit Island" button, and the Mac's own password always works, so forgetting the password or a broken
-///    Touch ID never traps anyone.
+///  - Esc, or going to any other app, always takes the cover away, so forgetting the password or a broken Touch ID never traps
+///    anyone (the locked app stays hidden); and the settings can always be unlocked with the Mac's own password.
 ///  - When something is wrong (no password saved, a damaged password file, no screen) the lock does nothing instead of keeping
 ///    the person out.
 @Observable
@@ -58,12 +58,34 @@ final class AppLockController {
     struct Request: Equatable {
         var pid: Int32
         var bundleID: String
+        /// What the cover says is locked: the app's name, or (for a website in another browser) the website.
         var name: String
+        /// Set when the cover is for a website open in the browser `pid`: the entry that guards it.
+        var site: String? = nil
     }
 
     struct App: Equatable, Identifiable {
         var id: String
         var name: String
+    }
+
+    /// A locked website that is asking, in Island's browser (the card goes over the page, not over the screen).
+    struct SiteRequest: Equatable {
+        /// The entry that guards it: a host name such as "web.whatsapp.com".
+        var entry: String
+    }
+
+    /// Whatever is asking for the password right now: an app or a website.
+    private enum Ask: Equatable {
+        case app(Request)
+        case site(SiteRequest)
+
+        var name: String {
+            switch self {
+            case .app(let request): request.name
+            case .site(let request): request.entry
+            }
+        }
     }
 
     enum PasswordResult: Equatable {
@@ -76,6 +98,14 @@ final class AppLockController {
 
     /// The app that is being asked about, while the cover is up.
     private(set) var request: Request?
+    /// The website that is being asked about, while its card is up in the browser. An app's cover comes first: while it is up the
+    /// site's card waits.
+    private(set) var siteRequest: SiteRequest?
+    /// Goes up whenever what a website needs changes, so the browser draws again (what it reads is not otherwise watched).
+    private(set) var siteRevision = 0
+    /// Browsers Island is not allowed to read the open page of (the person has not agreed in System Settings, Automation), by name.
+    /// A website cannot be locked in them until it is allowed.
+    private(set) var browserAccessProblems: [String] = []
     /// What went wrong, in words, for the cover or the settings.
     private(set) var message: String?
     private(set) var isUsingTouchID = false
@@ -91,13 +121,19 @@ final class AppLockController {
     var isEnabled: Bool { settings.settings.appLockEnabled && hasPassword }
     /// It will really cover something.
     var isProtecting: Bool { isEnabled && !settings.settings.appLockApps.isEmpty }
+    /// It will really cover a website.
+    var isProtectingSites: Bool { isEnabled && !settings.settings.appLockSites.isEmpty }
     /// The settings must be unlocked before they can be changed.
     var needsUnlockForSettings: Bool { isEnabled && !settingsUnlocked }
     var touchIDOffered: Bool { settings.settings.appLockTouchID && touchIDAvailable }
     var lockedApps: [App] {
         settings.settings.appLockApps.map { App(id: $0, name: settings.settings.appLockNames[$0] ?? $0) }
     }
-    var relock: AppLockRelock { settings.settings.appLockRelockChoice }
+    var lockedSites: [String] { settings.settings.appLockSites }
+
+    /// When this app / website asks again after it was opened.
+    func delay(forApp id: String) -> AppLockDelay { settings.settings.appLockDelay(forApp: id) }
+    func delay(forSite entry: String) -> AppLockDelay { settings.settings.appLockDelay(forSite: entry) }
 
     // MARK: Parts
 
@@ -110,9 +146,20 @@ final class AppLockController {
     @ObservationIgnored private let now: () -> Date
     @ObservationIgnored private let ownPID: Int32
     @ObservationIgnored private let ownBundleID: String?
-    @ObservationIgnored private let quit: () -> Void
 
     @ObservationIgnored private var policy = AppLockPolicy()
+    @ObservationIgnored private var sitePolicy = AppLockSessions<String>()
+    /// Where a locked website is on screen: Island's own browser, or another browser. The same entry may be in both.
+    private enum SiteSource: Hashable { case island, otherBrowser }
+    @ObservationIgnored private var shown: [SiteSource: String] = [:]
+    @ObservationIgnored private let tabReader: BrowserTabReader
+    @ObservationIgnored private let pollInterval: TimeInterval?
+    /// The browser that is in front now, being watched for locked websites.
+    @ObservationIgnored private var watched: (app: RunningApp, browser: AppLockBrowsers.Browser)?
+    @ObservationIgnored private var pollTask: Task<Void, Never>?
+    /// The app in front before the current one, for "Not now" on a website in a browser (the browser itself is not locked, so it
+    /// is the last non-locked app).
+    @ObservationIgnored private var previousBeforeFront: RunningApp?
     @ObservationIgnored private var attempts = AppLockAttempts()
     @ObservationIgnored private var stopObserving: (() -> Void)?
     /// The locked app the person is using now (opened with the password), so leaving it can be noticed.
@@ -126,8 +173,11 @@ final class AppLockController {
         settings: SettingsStore, passwords: AppLockPasswordStoring, authenticator: LockAuthenticating, workspace: AppLockWorkspace,
         presenter: AppLockPresenting, screens: @escaping () -> [CGRect] = { NSScreen.screens.map(\.frame) },
         now: @escaping () -> Date = Date.init, ownPID: Int32 = ProcessInfo.processInfo.processIdentifier,
-        ownBundleID: String? = Bundle.main.bundleIdentifier, quit: @escaping () -> Void = { MainActor.assumeIsolated { NSApp.terminate(nil) } }
+        ownBundleID: String? = Bundle.main.bundleIdentifier,
+        tabReader: BrowserTabReader = AppleScriptBrowserTabReader(), pollInterval: TimeInterval? = 0.4
     ) {
+        self.tabReader = tabReader
+        self.pollInterval = pollInterval
         self.settings = settings
         self.passwords = passwords
         self.authenticator = authenticator
@@ -137,7 +187,6 @@ final class AppLockController {
         self.now = now
         self.ownPID = ownPID
         self.ownBundleID = ownBundleID
-        self.quit = quit
         hasPassword = passwords.load() != nil
         presenter.attach(self)
     }
@@ -158,6 +207,8 @@ final class AppLockController {
         stopObserving?()
         stopObserving = nil
         dismissCover()
+        clearSiteRequest()
+        stopWatchingBrowser()
     }
 
     private func handle(_ event: AppLockWorkspaceEvent) {
@@ -169,9 +220,11 @@ final class AppLockController {
             if frontLockedPID == pid { frontLockedPID = nil }
             if previous?.pid == pid { previous = nil }
             if request?.pid == pid { dismissCover() }
+            if watched?.app.pid == pid { stopWatchingBrowser() }
         case .locked:
             policy.forgetAll()
             frontLockedPID = nil
+            forgetSites()
         }
     }
 
@@ -182,7 +235,6 @@ final class AppLockController {
         if app.pid != ownPID, !app.isRegular { return }
         // A password file that was deleted or damaged since is noticed now, so the lock never covers with nothing to check against.
         if settings.settings.appLockEnabled { refreshPassword() }
-        policy.relock = relock
         if let front = frontLockedPID, front != app.pid {
             policy.leftFront(pid: front, at: now())
             frontLockedPID = nil
@@ -194,12 +246,22 @@ final class AppLockController {
         if let request, app.pid != request.pid, !locked {
             walkAway()                                  // the person went to another app: the cover goes, and so does what it hid
         }
+        // A browser in front is watched for locked websites; any other app in front stops that.
+        if isProtectingSites, let browser = AppLockBrowsers.browser(for: app.bundleID) {
+            watchBrowser(app, browser)
+        } else {
+            stopWatchingBrowser()
+        }
         guard locked, let bundleID = app.bundleID else {
-            if !isLockedApp(app) { previous = app }
+            if !isLockedApp(app) {
+                if app.pid != previous?.pid { previousBeforeFront = previous }
+                previous = app
+            }
             return
         }
         frontLockedPID = app.pid
-        if policy.comesToFront(pid: app.pid, now: now()) { present(Request(pid: app.pid, bundleID: bundleID, name: app.name)) }
+        let delay = settings.settings.appLockDelay(forApp: bundleID)
+        if policy.comesToFront(pid: app.pid, delay: delay, now: now()) { present(Request(pid: app.pid, bundleID: bundleID, name: app.name)) }
     }
 
     private func isLockedApp(_ app: RunningApp) -> Bool { app.bundleID.map { settings.settings.appLockApps.contains($0) } == true }
@@ -242,60 +304,62 @@ final class AppLockController {
     /// "Not now": back to the app the person was in before.
     func notNow() {
         guard request != nil else { return }
-        let back = previous
+        let back = request?.site != nil ? previousBeforeFront : previous
         walkAway()
         if let back, workspace.isRunning(pid: back.pid) { workspace.bringToFront(pid: back.pid) }
     }
 
-    /// "Quit Island": the lock only exists while Island runs, so this is the way out of any trouble.
-    func quitIsland() { quit() }
-
-    private func openRequestedApp() {
-        guard let request else { return }
-        policy.opened(pid: request.pid)
-        frontLockedPID = request.pid
-        attempts.succeeded()
-        pausedUntil = nil
-        dismissCover()
-        workspace.bringToFront(pid: request.pid)
+    /// The person proved it is them: the app (or website) they were asked about opens.
+    private func openAsked() {
+        switch ask {
+        case .app(let request)? where request.site != nil:
+            // A website in another browser: the website is what was opened, not the browser.
+            sitePolicy.opened(request.site ?? "")
+            siteRevision += 1
+            attempts.succeeded()
+            pausedUntil = nil
+            dismissCover()
+            workspace.bringToFront(pid: request.pid)
+        case .app(let request)?:
+            policy.opened(pid: request.pid)
+            frontLockedPID = request.pid
+            attempts.succeeded()
+            pausedUntil = nil
+            dismissCover()
+            workspace.bringToFront(pid: request.pid)
+        case .site(let request)?:
+            sitePolicy.opened(request.entry)
+            attempts.succeeded()
+            pausedUntil = nil
+            clearSiteRequest()
+            siteRevision += 1
+        case nil:
+            break
+        }
     }
+
+    /// What is asking now: an app's cover first, else a website's card.
+    private var ask: Ask? { request.map(Ask.app) ?? siteRequest.map(Ask.site) }
 
     // MARK: Asking who is there
 
     func submitPassword(_ text: String) {
-        guard request != nil else { return }
-        if passwordIsRight(text) { openRequestedApp() }
+        guard ask != nil else { return }
+        if passwordIsRight(text) { openAsked() }
     }
 
     func tryTouchID() {
-        guard let request, touchIDOffered, !isUsingTouchID else { return }
+        guard let ask, touchIDOffered, !isUsingTouchID else { return }
         isUsingTouchID = true
         let session = generation
         Task { @MainActor [weak self] in
             guard let self else { return }
-            let result = await authenticator.authenticateWithTouchID(reason: "open \(request.name)")
+            let result = await authenticator.authenticateWithTouchID(reason: "open \(ask.name)")
             // The person may have gone elsewhere while the dialog was up: then nothing it says counts any more.
-            guard session == generation, self.request == request else { return }
+            guard session == generation, self.ask == ask else { return }
             isUsingTouchID = false
             switch result {
-            case .success: openRequestedApp()
-            case .cancelled: break
-            case .failed(let text), .unavailable(let text): message = text
-            }
-        }
-    }
-
-    func useMacPassword() {
-        guard let request, !isAskingMacPassword else { return }
-        isAskingMacPassword = true
-        let session = generation
-        Task { @MainActor [weak self] in
-            guard let self else { return }
-            let result = await authenticator.authenticateWithMacPassword(reason: "open \(request.name)")
-            guard session == generation, self.request == request else { return }
-            isAskingMacPassword = false
-            switch result {
-            case .success: openRequestedApp()
+            case .success: openAsked()
             case .cancelled: break
             case .failed(let text), .unavailable(let text): message = text
             }
@@ -383,6 +447,9 @@ final class AppLockController {
         }
         settings.update { $0.appLockEnabled = on }
         policy.forgetAll()
+        sitePolicy.forgetAll()
+        shown = [:]
+        siteRevision += 1
         refresh()
         return isEnabled == on
     }
@@ -402,6 +469,9 @@ final class AppLockController {
         // Setting the first password is asking for the lock to be on.
         if first { settings.update { $0.appLockEnabled = true } }
         policy.forgetAll()
+        sitePolicy.forgetAll()
+        shown = [:]
+        siteRevision += 1
         refresh()
         return .saved
     }
@@ -417,6 +487,7 @@ final class AppLockController {
             settings.update {
                 $0.appLockApps.append(bundleID)
                 $0.appLockNames[bundleID] = name
+                $0.appLockDelays[bundleID] = AppLockDelay.standard.stored       // a new one asks again after a minute away
             }
         }
         refresh()
@@ -443,13 +514,194 @@ final class AppLockController {
         settings.update {
             $0.appLockApps.removeAll { $0 == id }
             $0.appLockNames[id] = nil
+            $0.appLockDelays[id] = nil
         }
         refresh()
     }
 
-    func setRelock(_ choice: AppLockRelock) {
-        guard canChange else { return }
-        settings.update { $0.appLockRelock = choice.rawValue }
+    /// How long this app may be left before it asks again.
+    func setDelay(_ delay: AppLockDelay, forApp id: String) {
+        guard canChange, settings.settings.appLockApps.contains(id) else { return }
+        settings.update { $0.appLockDelays[id] = delay.stored }
+    }
+
+    // MARK: Websites
+
+    /// Locks a website, from what the person typed ("web.whatsapp.com", or a whole address). It asks again after a minute away, until
+    /// the person chooses otherwise.
+    @discardableResult
+    func addSite(_ text: String) -> Bool {
+        guard let host = AppLockSites.host(from: text) else {
+            message = "Type a website, like web.whatsapp.com."
+            return false
+        }
+        message = nil
+        if !settings.settings.appLockSites.contains(host) {
+            settings.update {
+                $0.appLockSites.append(host)
+                $0.appLockSiteDelays[host] = AppLockDelay.standard.stored
+            }
+        }
+        refresh()
+        return true
+    }
+
+    func removeSite(_ entry: String) {
+        guard canChange else {
+            message = "Unlock the settings to remove a website."
+            return
+        }
+        settings.update {
+            $0.appLockSites.removeAll { $0 == entry }
+            $0.appLockSiteDelays[entry] = nil
+        }
+        sitePolicy.closed(entry)
+        for (source, shownEntry) in shown where shownEntry == entry { shown[source] = nil }
+        siteRevision += 1
+        refresh()
+    }
+
+    func setDelay(_ delay: AppLockDelay, forSite entry: String) {
+        guard canChange, settings.settings.appLockSites.contains(entry) else { return }
+        settings.update { $0.appLockSiteDelays[entry] = delay.stored }
+    }
+
+    // MARK: A website in the browser
+
+    /// The entry whose card is up for this page, if it must ask now. The browser draws the card instead of the page while this is set.
+    /// Worked out from what is true now, so the page is never drawn for a moment before the card.
+    func coveredEntry(for url: URL?) -> String? {
+        _ = siteRevision                                 // read, so the view that asks is told when it changes
+        _ = siteRequest
+        guard isProtectingSites, let entry = AppLockSites.entry(for: url, in: settings.settings.appLockSites) else { return nil }
+        return sitePolicy.isOpen(entry, delay: delay(forSite: entry), now: now()) ? nil : entry
+    }
+
+    /// The browser shows this page now (nil: it shows no page, or the browser is not on screen). Leaving a locked site starts its clock;
+    /// coming to one that is not open asks for the password.
+    func siteShown(_ url: URL?) {
+        let entry = isProtectingSites ? AppLockSites.entry(for: url, in: settings.settings.appLockSites) : nil
+        updateShown(.island, entry)
+        guard let entry else {
+            clearSiteRequest()
+            return
+        }
+        evaluateSite(entry)
+    }
+
+    private func evaluateSite(_ entry: String) {
+        if siteRequest?.entry == entry { return }
+        guard sitePolicy.comesToFront(entry, delay: delay(forSite: entry), now: now()) else {
+            clearSiteRequest()
+            siteRevision += 1
+            return
+        }
+        if request == nil {
+            authenticator.cancel()
+            generation += 1
+            message = nil
+            isUsingTouchID = false
+            isAskingMacPassword = false
+        }
+        siteRequest = SiteRequest(entry: entry)
+        siteRevision += 1
+        if request == nil, touchIDOffered { tryTouchID() }
+    }
+
+    private func clearSiteRequest() {
+        guard siteRequest != nil else { return }
+        siteRequest = nil
+        if request == nil {
+            authenticator.cancel()
+            generation += 1
+            message = nil
+            isUsingTouchID = false
+            isAskingMacPassword = false
+        }
+        siteRevision += 1
+    }
+
+    /// Every website asks again (the Mac went to sleep or was locked): the one on screen asks at once.
+    private func forgetSites() {
+        sitePolicy.forgetAll()
+        siteRevision += 1
+        if let entry = shown[.island] { evaluateSite(entry) }
+        shown[.otherBrowser] = nil                       // the next look at the browser asks again about what it shows
+    }
+
+    /// Notes that `source` now shows `entry` (nil: no locked website). When the last place that showed a website stops showing it, its
+    /// clock starts.
+    private func updateShown(_ source: SiteSource, _ entry: String?) {
+        let old = shown[source]
+        guard old != entry else { return }
+        shown[source] = entry
+        if let old, !shown.values.contains(old) { sitePolicy.leftFront(old, at: now()) }
+        siteRevision += 1
+    }
+
+    // MARK: A website in another browser
+
+    private func watchBrowser(_ app: RunningApp, _ browser: AppLockBrowsers.Browser) {
+        if watched?.app.pid == app.pid, pollTask != nil { return }
+        stopWatchingBrowser()
+        watched = (app, browser)
+        pollTask = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                guard let self else { return }
+                await self.checkFrontBrowser()
+                guard let interval = self.pollInterval else { return }
+                try? await Task.sleep(nanoseconds: UInt64(interval * 1_000_000_000))
+            }
+        }
+    }
+
+    private func stopWatchingBrowser() {
+        pollTask?.cancel()
+        pollTask = nil
+        watched = nil
+        updateShown(.otherBrowser, nil)
+        if request?.site != nil { dismissCover() }
+    }
+
+    /// Looks once at the page the browser in front has open, and covers it if that is a locked website that must ask. (Island keeps
+    /// looking every moment while the browser is in front; tests call this themselves.)
+    func checkFrontBrowser() async {
+        guard let watched else { return }
+        let reading = await tabReader.activeTabURL(of: watched.browser)
+        guard let current = self.watched, current.app.pid == watched.app.pid else { return }   // the person went elsewhere meanwhile
+        switch reading {
+        case .url(let url):
+            setBrowserAccess(watched.browser.name, allowed: true)
+            browserShows(url, in: watched.app)
+        case .notAllowed:
+            setBrowserAccess(watched.browser.name, allowed: false)
+            pollTask?.cancel()                               // asking again would only fail again; the next time it is in front it asks anew
+            pollTask = nil
+            browserShows(nil, in: watched.app)
+        case .failed:
+            break                                            // a browser that was busy for a moment says nothing about what it shows
+        }
+    }
+
+    private func setBrowserAccess(_ name: String, allowed: Bool) {
+        let has = browserAccessProblems.contains(name)
+        if allowed, has { browserAccessProblems.removeAll { $0 == name } }
+        if !allowed, !has { browserAccessProblems = (browserAccessProblems + [name]).sorted() }
+    }
+
+    private func browserShows(_ url: URL?, in app: RunningApp) {
+        let entry = isProtectingSites ? AppLockSites.entry(for: url, in: settings.settings.appLockSites) : nil
+        updateShown(.otherBrowser, entry)
+        guard let entry else {
+            if request?.site != nil, request?.pid == app.pid { dismissCover() }    // what it hid is no longer on screen
+            return
+        }
+        if let request, request.site == entry, request.pid == app.pid { return }       // already asking about this one
+        if sitePolicy.comesToFront(entry, delay: delay(forSite: entry), now: now()) {
+            present(Request(pid: app.pid, bundleID: app.bundleID ?? "", name: entry, site: entry))
+        } else if request?.site != nil, request?.pid == app.pid {
+            dismissCover()
+        }
     }
 
     func setTouchID(_ on: Bool) {
@@ -477,7 +729,15 @@ final class AppLockController {
     /// After anything changed: the cover goes if there is nothing to ask for any more.
     private func refresh() {
         refreshPassword()
-        if let request, !isProtecting || !settings.settings.appLockApps.contains(request.bundleID) { dismissCover() }
+        if let request {
+            if let site = request.site {
+                if !isProtectingSites || !settings.settings.appLockSites.contains(site) { dismissCover() }
+            } else if !isProtecting || !settings.settings.appLockApps.contains(request.bundleID) {
+                dismissCover()
+            }
+        }
+        if let site = siteRequest, !isProtectingSites || !settings.settings.appLockSites.contains(site.entry) { clearSiteRequest() }
+        siteRevision += 1
         // An app that was just added is NOT covered while the person is still in it (they are setting this up): it asks the
         // next time it comes to the front.
     }

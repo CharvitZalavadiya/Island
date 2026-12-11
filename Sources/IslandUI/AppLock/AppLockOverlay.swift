@@ -107,15 +107,24 @@ struct LockCoverView: View {
     }
 }
 
-/// The box that asks: the app, a password field, Touch ID, and the ways out ("Not now", the Mac's own password, "Quit Island").
+/// The box that asks: the app (or, in the browser, the website), a password field with Open, and Touch ID. (Esc on an app's cover is
+/// "Not now"; going to another app also takes the cover away.)
 struct LockCardView: View {
     let controller: AppLockController
+    /// Set for a website's card in the browser: the entry that is locked. Without it the card is for an app's cover.
+    var site: String?
     @State private var password = ""
     @FocusState private var focused: Bool
 
     var body: some View {
         VStack(spacing: 12) {
-            if let request = controller.request {
+            if let site {
+                Image(systemName: "lock.fill")
+                    .font(.system(size: 30, weight: .semibold))
+                    .foregroundStyle(IslandTheme.appLock)
+                    .frame(width: 64, height: 64)
+                Text("\(site) is locked").font(.system(size: 17, weight: .semibold)).lineLimit(2).multilineTextAlignment(.center)
+            } else if let request = controller.request {
                 Image(nsImage: AppIcons.icon(forBundleID: request.bundleID))
                     .resizable()
                     .interpolation(.high)
@@ -133,19 +142,6 @@ struct LockCardView: View {
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            HStack(spacing: 8) {
-                PillButton(title: "Use Mac password") { controller.useMacPassword() }
-                PillButton(title: "Not now") { controller.notNow() }
-            }
-            .padding(.top, 2)
-            Button { controller.quitIsland() } label: {
-                Text("Quit Island").font(.system(size: 11)).underline().foregroundStyle(.white.opacity(0.5))
-            }
-            .buttonStyle(.plain)
-            .help("The lock only works while Island runs. Quitting Island opens every app without a password.")
-            Text("Quitting Island turns the lock off.")
-                .font(.system(size: 10))
-                .foregroundStyle(.white.opacity(0.35))
         }
         .padding(24)
         .frame(width: 340)
@@ -154,6 +150,7 @@ struct LockCardView: View {
         .foregroundStyle(.white)
         .onAppear { DispatchQueue.main.async { focused = true } }
         .onChange(of: controller.request) { _, _ in password = "" }
+        .onChange(of: controller.siteRequest) { _, _ in password = "" }
     }
 
     private var passwordRow: some View {

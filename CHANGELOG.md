@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.7.1
+
+- **A much smaller download:** the disk image is about 4.9 MB instead of 10.9 MB. The app no longer carries the names of its own
+  internal functions (about two thirds of the file, used only by debuggers and crash reports), and the image is packed more
+  tightly. The program itself is unchanged, byte for byte, and nothing works differently.
+
 ## 1.7.0
 
 - **App lock: lock websites.** In *Tools → App lock*, a new *Locked websites* list takes a site's address (`youtube.com`, or a

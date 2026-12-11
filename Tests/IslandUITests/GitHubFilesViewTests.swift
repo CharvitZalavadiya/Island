@@ -119,9 +119,10 @@ private final class SavedToken: TokenStoring {
 // MARK: What is drawn
 
 /// How many separate green bands (the added lines) there are down one column of the picture: one per file that shows its changes.
+/// The bottom of the picture is left out: that is the row of buttons, and Approve is green too.
 private func greenBands(_ rep: NSBitmapImageRep, x: Int) -> Int {
     var bands = 0, inBand = false
-    for y in 0..<rep.pixelsHigh {
+    for y in 0..<Int(Double(rep.pixelsHigh) * 0.94) {
         guard let c = rep.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { continue }
         let green = c.greenComponent > c.redComponent * 2 && c.greenComponent > c.blueComponent * 1.3 && c.greenComponent > 0.07
         if green && !inBand { bands += 1 }

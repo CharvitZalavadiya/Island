@@ -50,6 +50,11 @@ private final class FakeGitHub: GitHubAPI, @unchecked Sendable {
     var detailsFailure: Error?
     /// Thrown when a review is sent.
     var reviewFailure: Error?
+    /// Thrown when a pull request is merged.
+    var mergeFailure: Error?
+    /// The comments of each pull request (by its number); thrown instead when `commentsFailure` is set.
+    var comments: [Int: [GitHubDiscussionItem]] = [:]
+    var commentsFailure: Error?
     /// Holds the details of one pull request back until released.
     var detailsGate: (number: Int, gate: SearchGate)?
     /// Holds every search until released, so a test can make an answer arrive late.
@@ -143,6 +148,17 @@ private final class FakeGitHub: GitHubAPI, @unchecked Sendable {
         if let reviewFailure { throw reviewFailure }
         let verdict: GitHubReview.Verdict = switch event { case .approve: .approved; case .requestChanges: .changesRequested; case .comment: .commented }
         return GitHubReview(id: 900 + number, authorLogin: who.login, verdict: verdict, submittedAt: clock)
+    }
+    func mergePullRequest(token: String, _ repo: GitHubRepoRef, number: Int, method: GitHubMergeMethod, sha: String?) async throws {
+        record("merge:\(repo.fullName)#\(number):\(method.rawValue):\(sha ?? "-")")
+        try check()
+        if let mergeFailure { throw mergeFailure }
+    }
+    func pullRequestComments(token: String, _ repo: GitHubRepoRef, number: Int) async throws -> [GitHubDiscussionItem] {
+        record("comments:\(repo.fullName)#\(number)")
+        try check()
+        if let commentsFailure { throw commentsFailure }
+        return comments[number] ?? []
     }
 }
 
@@ -1266,4 +1282,142 @@ private func searches(_ api: FakeGitHub) -> [String] { api.calls.filter { $0.has
     #expect(searches(api) == ["search-branches:zzz-no-such-branch"])
     #expect(controller.branchSearchResults.isEmpty && !controller.branchSearchFailed && controller.message == nil)
     #expect(names(controller.branches(matching: "zzz-no-such-branch", excludingBase: true)).isEmpty)
+}
+
+
+// MARK: Merging and the discussion
+
+/// An open pull request of someone else's, loaded as the review panel gets it.
+@MainActor private func openDetails(_ api: FakeGitHub, draft: Bool = false, conflicts: Bool = false, methods: [GitHubMergeMethod] = GitHubMergeMethod.allCases) {
+    var pr = theirs()
+    pr.isDraft = draft
+    api.details[1204] = GitHubPullRequestDetails(pullRequest: pr, body: "x", hasConflicts: conflicts, headSHA: "abc123", mergeMethods: methods)
+}
+
+@Test @MainActor func mergingNeedsTwoPressesAndNamesTheCommitAndTheMethod() async {
+    let api = FakeGitHub()
+    openDetails(api)
+    let (controller, _, _, _) = await connected(api)
+    await controller.openReview(theirs())
+    #expect(controller.canMerge && controller.mergeMethod == .merge)                  // a plain merge commit unless told otherwise
+    await controller.pressMergeButton()
+    #expect(controller.confirmingMerge && !api.calls.contains { $0.hasPrefix("merge:") })   // the first press only asks
+    await controller.pressMergeButton()
+    #expect(api.calls.filter { $0.hasPrefix("merge:") } == ["merge:acme/app#1204:merge:abc123"])
+    #expect(controller.merge == .done(.merge) && !controller.confirmingMerge)
+    #expect(controller.reviewedPullRequest?.state == .merged && controller.reviewTarget?.state == .merged)
+    #expect(!controller.canMerge)                                                      // and cannot be merged twice
+    #expect(api.calls.filter { $0 == "lists" }.count >= 2)                            // the lists were refreshed afterwards
+}
+
+@Test @MainActor func theChosenMergeMethodIsTheOneSentAndTheNextPullRequestStartsOnAMergeCommitAgain() async {
+    let api = FakeGitHub()
+    openDetails(api)
+    let (controller, _, _, _) = await connected(api)
+    await controller.openReview(theirs())
+    controller.mergeMethod = .squash
+    await controller.pressMergeButton()
+    await controller.pressMergeButton()
+    #expect(api.calls.contains("merge:acme/app#1204:squash:abc123") && controller.merge == .done(.squash))
+    await controller.openReview(theirs())
+    #expect(controller.mergeMethod == .merge && controller.merge == .idle)
+}
+
+@Test @MainActor func aMethodTheRepositoryDoesNotAllowFallsBackToOneItDoes() async {
+    let api = FakeGitHub()
+    openDetails(api, methods: [.squash, .rebase])
+    let (controller, _, _, _) = await connected(api)
+    await controller.openReview(theirs())
+    #expect(controller.mergeMethod == .merge && controller.effectiveMergeMethod == .squash)
+    await controller.pressMergeButton()
+    await controller.pressMergeButton()
+    #expect(api.calls.contains("merge:acme/app#1204:squash:abc123"))
+}
+
+@Test @MainActor func mergeLapsesIfTheSecondPressIsLateAndIsRefusedForDraftsAndConflicts() async {
+    let api = FakeGitHub()
+    openDetails(api)
+    let quick = GitHubController(api: api, tokens: FakeTokens(stored: "tok"), now: { clock }, refreshInterval: 0, confirmationSeconds: 0.15, writeToClipboard: { _ in })
+    await quick.start()
+    await quick.openReview(theirs())
+    await quick.pressMergeButton()
+    var lapsed = false
+    for _ in 0..<300 where !lapsed { try? await Task.sleep(nanoseconds: 10_000_000); lapsed = !quick.confirmingMerge }
+    #expect(lapsed && !api.calls.contains { $0.hasPrefix("merge:") })
+
+    for (draft, conflicts) in [(true, false), (false, true)] {
+        let blocked = FakeGitHub()
+        openDetails(blocked, draft: draft, conflicts: conflicts)
+        let (controller, _, _, _) = await connected(blocked)
+        await controller.openReview(theirs())
+        #expect(!controller.canMerge && controller.mergeBlockReason != nil)
+        await controller.pressMergeButton()
+        #expect(!controller.confirmingMerge && !blocked.calls.contains { $0.hasPrefix("merge:") })
+    }
+}
+
+@Test @MainActor func pressingAnotherActionWhileMergeAsksMovesTheQuestion() async {
+    let api = FakeGitHub()
+    openDetails(api)
+    let (controller, _, _, _) = await connected(api)
+    await controller.openReview(theirs())
+    await controller.pressMergeButton()
+    await controller.pressReviewButton(.approve)
+    #expect(controller.confirming == .approve && !controller.confirmingMerge)
+    await controller.pressMergeButton()
+    #expect(controller.confirmingMerge && controller.confirming == nil && !api.calls.contains { $0.hasPrefix("merge:") })
+}
+
+@Test @MainActor func aMergeGitHubRefusesShowsItsReasonAndChangesNothing() async {
+    let api = FakeGitHub()
+    openDetails(api)
+    api.mergeFailure = GitHubError.validation("Required status check \"build\" is expected.")
+    let (controller, _, _, _) = await connected(api)
+    await controller.openReview(theirs())
+    await controller.pressMergeButton()
+    await controller.pressMergeButton()
+    #expect(controller.merge == .idle && controller.reviewedPullRequest?.state == .open)
+    #expect(controller.message?.isError == true && controller.message?.text.contains("Required status check") == true)
+    #expect(api.calls.filter { $0.hasPrefix("details:") }.count == 2)                 // looked again, so the next press names the newest commit
+    #expect(controller.canMerge)
+}
+
+@Test @MainActor func theDiscussionLoadsOnceAndListsReviewsAndCommentsOldestFirst() async {
+    let api = FakeGitHub()
+    let early = clock.addingTimeInterval(-3600), late = clock.addingTimeInterval(-60)
+    var details = GitHubPullRequestDetails(pullRequest: theirs())
+    details.reviews = [
+        GitHubReview(id: 1, authorLogin: "priya", verdict: .changesRequested, submittedAt: late, body: "Please add a test."),
+        GitHubReview(id: 2, authorLogin: "sam", verdict: .commented, submittedAt: late, body: ""),     // only carries code comments: not listed itself
+    ]
+    api.details[1204] = details
+    api.comments[1204] = [
+        GitHubDiscussionItem(id: "comment-7", kind: .comment, authorLogin: "ravi", body: "Is this safe?", date: early),
+        GitHubDiscussionItem(id: "inline-9", kind: .inline(path: "A/B.swift", line: 12), authorLogin: "sam", body: "nit", date: late.addingTimeInterval(-5)),
+    ]
+    let (controller, _, _, _) = await connected(api)
+    await controller.openReview(theirs())
+    await controller.loadReviewComments()
+    await controller.loadReviewComments()                                              // asking again does nothing
+    #expect(api.calls.filter { $0.hasPrefix("comments:") }.count == 1)
+    #expect(controller.reviewDiscussion.map(\.id) == ["comment-7", "inline-9", "review-1"])
+    #expect(controller.reviewDiscussion.last?.kind == .changesRequested)
+}
+
+@Test @MainActor func commentsThatCannotBeLoadedLeaveTheReviewsAndCanBeAskedForAgain() async {
+    let api = FakeGitHub()
+    var details = GitHubPullRequestDetails(pullRequest: theirs())
+    details.reviews = [GitHubReview(id: 1, authorLogin: "priya", verdict: .approved, submittedAt: clock)]
+    api.details[1204] = details
+    api.commentsFailure = GitHubError.server(500)
+    let (controller, _, _, _) = await connected(api)
+    await controller.openReview(theirs())
+    await controller.loadReviewComments()
+    #expect(controller.reviewComments == .failed && controller.reviewDiscussion.map(\.id) == ["review-1"] && controller.message == nil)
+    api.commentsFailure = nil
+    api.comments[1204] = [GitHubDiscussionItem(id: "comment-1", kind: .comment, authorLogin: "ravi", body: "hi", date: clock)]
+    await controller.loadReviewComments()
+    #expect(controller.reviewDiscussion.count == 2)
+    await controller.openReview(theirs())                                              // another look starts from nothing
+    #expect(controller.reviewComments == .idle)
 }

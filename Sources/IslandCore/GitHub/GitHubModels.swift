@@ -202,12 +202,112 @@ public struct GitHubReview: Equatable, Identifiable, Sendable {
     public var authorLogin: String
     public var verdict: Verdict
     public var submittedAt: Date?
+    /// What the reviewer wrote with it (Markdown), empty when they wrote nothing.
+    public var body: String
 
-    public init(id: Int, authorLogin: String, verdict: Verdict, submittedAt: Date? = nil) {
+    public init(id: Int, authorLogin: String, verdict: Verdict, submittedAt: Date? = nil, body: String = "") {
         self.id = id
         self.authorLogin = authorLogin
         self.verdict = verdict
         self.submittedAt = submittedAt
+        self.body = body
+    }
+}
+
+/// How GitHub can put a pull request into its base branch. The raw values are what GitHub's API calls them.
+public enum GitHubMergeMethod: String, CaseIterable, Equatable, Sendable {
+    /// A merge commit: the pull request's commits stay as they are, with one commit joining them in. What Island uses unless told otherwise.
+    case merge
+    /// All of its commits become one.
+    case squash
+    /// Its commits are replayed on top of the base branch, with no merge commit.
+    case rebase
+
+    public var title: String {
+        switch self {
+        case .merge: "Merge commit"
+        case .squash: "Squash and merge"
+        case .rebase: "Rebase and merge"
+        }
+    }
+
+    /// A few words for the button's menu.
+    public var summary: String {
+        switch self {
+        case .merge: "Keep every commit and add a merge commit"
+        case .squash: "Combine all the commits into one"
+        case .rebase: "Put the commits on top, without a merge commit"
+        }
+    }
+
+    /// Past tense, for "Merged into staging (squashed)".
+    public var done: String {
+        switch self {
+        case .merge: "merge commit"
+        case .squash: "squashed"
+        case .rebase: "rebased"
+        }
+    }
+}
+
+/// One thing said on a pull request: a review (with or without words), a comment in the conversation, or a comment on a line of code.
+public struct GitHubDiscussionItem: Equatable, Identifiable, Sendable {
+    public enum Kind: Equatable, Sendable {
+        case approved
+        case changesRequested
+        /// A review that only left comments (or whose words were its whole point).
+        case reviewed
+        /// A comment in the conversation.
+        case comment
+        /// A comment on a line of a file (the path, and the line when GitHub still knows it).
+        case inline(path: String, line: Int?)
+    }
+
+    /// Unique across the three sources (`review-12`, `comment-12`, `inline-12`).
+    public var id: String
+    public var kind: Kind
+    public var authorLogin: String
+    public var body: String
+    public var date: Date?
+
+    public init(id: String, kind: Kind, authorLogin: String, body: String, date: Date? = nil) {
+        self.id = id
+        self.kind = kind
+        self.authorLogin = authorLogin
+        self.body = body
+        self.date = date
+    }
+
+    /// Everything said on a pull request, oldest first (as the conversation reads on GitHub): the reviews, and the `comments` (those in
+    /// the conversation and those on code). A review that says nothing and only carries comments on code is left out (the comments
+    /// are listed themselves), as is one not sent yet or withdrawn; an approval or a request for changes with no words stays, since
+    /// that is the point of it.
+    public static func timeline(reviews: [GitHubReview], comments: [GitHubDiscussionItem]) -> [GitHubDiscussionItem] {
+        let fromReviews: [GitHubDiscussionItem] = reviews.compactMap { review in
+            let text = review.body.trimmingCharacters(in: .whitespacesAndNewlines)
+            let kind: Kind
+            switch review.verdict {
+            case .approved: kind = .approved
+            case .changesRequested: kind = .changesRequested
+            case .commented:
+                guard !text.isEmpty else { return nil }
+                kind = .reviewed
+            case .dismissed, .pending: return nil
+            }
+            return GitHubDiscussionItem(id: "review-\(review.id)", kind: kind, authorLogin: review.authorLogin, body: text, date: review.submittedAt)
+        }
+        let all = fromReviews + comments
+        // Oldest first; items with no date keep their order at the end.
+        return all.enumerated()
+            .sorted { a, b in
+                switch (a.element.date, b.element.date) {
+                case let (x?, y?): x == y ? a.offset < b.offset : x < y
+                case (_?, nil): true
+                case (nil, _?): false
+                case (nil, nil): a.offset < b.offset
+                }
+            }
+            .map(\.element)
     }
 }
 
@@ -223,11 +323,17 @@ public struct GitHubPullRequestDetails: Equatable, Sendable {
     /// Known to clash with its base branch (GitHub says so only once it has worked it out).
     public var hasConflicts: Bool
     public var reviews: [GitHubReview]
+    /// The newest commit of the pull request. A merge names it, so what gets merged is what was looked at.
+    public var headSHA: String?
+    /// The ways the repository lets a pull request be merged (all three when GitHub did not say).
+    public var mergeMethods: [GitHubMergeMethod]
 
     public init(
         pullRequest: GitHubPullRequest, body: String = "", commits: Int = 0, changedFiles: Int = 0, additions: Int = 0, deletions: Int = 0,
-        hasConflicts: Bool = false, reviews: [GitHubReview] = []
+        hasConflicts: Bool = false, reviews: [GitHubReview] = [], headSHA: String? = nil, mergeMethods: [GitHubMergeMethod] = GitHubMergeMethod.allCases
     ) {
+        self.headSHA = headSHA
+        self.mergeMethods = mergeMethods
         self.pullRequest = pullRequest
         self.body = body
         self.commits = commits

@@ -33,6 +33,10 @@ protocol GitHubAPI: Sendable {
     func submitReview(token: String, _ repo: GitHubRepoRef, number: Int, event: GitHubReviewEvent, body: String) async throws -> GitHubReview
     /// The files a pull request changes, with the changes themselves (the "Files changed" tab).
     func pullRequestFiles(token: String, _ repo: GitHubRepoRef, number: Int) async throws -> [GitHubChangedFile]
+    /// Merges a pull request with `method`. `sha` is the commit that was looked at: if the branch has changed since, GitHub refuses.
+    func mergePullRequest(token: String, _ repo: GitHubRepoRef, number: Int, method: GitHubMergeMethod, sha: String?) async throws
+    /// The comments on a pull request: the ones in its conversation and the ones on lines of code (the reviews themselves come with its details).
+    func pullRequestComments(token: String, _ repo: GitHubRepoRef, number: Int) async throws -> [GitHubDiscussionItem]
 }
 
 extension GitHubAPI {
@@ -40,6 +44,8 @@ extension GitHubAPI {
     func recentBranches(token: String, _ repo: GitHubRepoRef, limit: Int) async throws -> [GitHubBranch] { [] }
     func searchBranches(token: String, _ repo: GitHubRepoRef, matching text: String) async throws -> [GitHubBranch] { [] }
     func pullRequestFiles(token: String, _ repo: GitHubRepoRef, number: Int) async throws -> [GitHubChangedFile] { [] }
+    func mergePullRequest(token: String, _ repo: GitHubRepoRef, number: Int, method: GitHubMergeMethod, sha: String?) async throws { throw GitHubError.notFound }
+    func pullRequestComments(token: String, _ repo: GitHubRepoRef, number: Int) async throws -> [GitHubDiscussionItem] { [] }
 }
 
 /// GitHub over the internet. It uses an ephemeral session, so nothing about a person's repositories is cached on disk.
@@ -52,6 +58,8 @@ final class URLSessionGitHubAPI: GitHubAPI, @unchecked Sendable {
     private let maxActivityPages = 3
     /// GitHub itself stops a pull request's file list at 3000 files.
     private let maxFilePages = 30
+    /// Comments are read 100 to a page, up to 500 of each kind: more than anyone reads in a small panel.
+    private let maxCommentPages = 5
 
     /// Where GitHub looks for a pull request template.
     static let templatePaths = [
@@ -217,7 +225,26 @@ final class URLSessionGitHubAPI: GitHubAPI, @unchecked Sendable {
     func pullRequestDetails(token: String, _ repo: GitHubRepoRef, number: Int) async throws -> GitHubPullRequestDetails {
         async let pull = send(GitHubRequests.pullRequest(token: token, repo, number: number)).data
         async let reviews = send(GitHubRequests.reviews(token: token, repo, number: number)).data
-        return try GitHubDecoding.pullRequestDetails(pull: try await pull, reviews: try await reviews)
+        // Which merge methods the repository allows: only needed for the Merge button, so a failure here does not stop the panel.
+        async let repoInfo = try? send(GitHubRequests.repo(token: token, repo)).data
+        return try GitHubDecoding.pullRequestDetails(pull: try await pull, reviews: try await reviews, repo: await repoInfo)
+    }
+
+    func mergePullRequest(token: String, _ repo: GitHubRepoRef, number: Int, method: GitHubMergeMethod, sha: String?) async throws {
+        try GitHubDecoding.mergeSucceeded(
+            from: try await send(GitHubRequests.mergePullRequest(token: token, repo, number: number, method: method, sha: sha)).data)
+    }
+
+    func pullRequestComments(token: String, _ repo: GitHubRepoRef, number: Int) async throws -> [GitHubDiscussionItem] {
+        async let conversation: [GitHubDiscussionItem] = allPages(limit: maxCommentPages) { page in
+            let (data, next) = try await self.send(GitHubRequests.issueComments(token: token, repo, number: number, page: page))
+            return GitHubPage(items: try GitHubDecoding.issueComments(from: data), nextPage: next)
+        }
+        async let onCode: [GitHubDiscussionItem] = allPages(limit: maxCommentPages) { page in
+            let (data, next) = try await self.send(GitHubRequests.reviewComments(token: token, repo, number: number, page: page))
+            return GitHubPage(items: try GitHubDecoding.reviewComments(from: data), nextPage: next)
+        }
+        return try await conversation + onCode
     }
 
     func submitReview(token: String, _ repo: GitHubRepoRef, number: Int, event: GitHubReviewEvent, body: String) async throws -> GitHubReview {

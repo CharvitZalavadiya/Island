@@ -52,8 +52,15 @@ public struct Settings: Codable, Equatable {
     /// The apps it guards, by bundle identifier, and the names to show for them (the app may not be installed any more).
     public var appLockApps: [String] = []
     public var appLockNames: [String: String] = [:]
-    /// When an app asks again after it was opened ("everyTime", "oneMinute", "fiveMinutes", "fifteenMinutes", "whenAppQuits").
+    /// When an app asks again after it was opened ("everyTime", "oneMinute", "fiveMinutes", "fifteenMinutes", "whenAppQuits"). This is
+    /// only what an app falls back to when it has no delay of its own in `appLockDelays` (apps locked before each had its own).
     public var appLockRelock = AppLockRelock.everyTime.rawValue
+    /// The websites it guards, by host name ("web.whatsapp.com"): they ask in Island's browser, and cover the hosts under them too.
+    public var appLockSites: [String] = []
+    /// How long each app (by bundle identifier) or website (by host name) may be left before it asks again: seconds, 0 for every time,
+    /// -1 for never because of time. See `AppLockDelay`.
+    public var appLockDelays: [String: Int] = [:]
+    public var appLockSiteDelays: [String: Int] = [:]
     /// Touch ID is tried first, where this Mac has it.
     public var appLockTouchID = true
     /// Which tasks the Tasks tab shows: "local" (Island's own list) or "todoist".
@@ -76,6 +83,7 @@ public struct Settings: Codable, Equatable {
         case trackpadEnabled, trackpadActions, trackpadReversedEdges, trackpadEdgeMM, trackpadSensitivity
         case trackpadTapsEnabled, trackpadTapActions, trackpadTapApps, trackpadTapShortcuts
         case appLockEnabled, appLockApps, appLockNames, appLockRelock, appLockTouchID
+        case appLockSites, appLockDelays, appLockSiteDelays
     }
 
     /// Every key is optional, so a settings file written by an older Island (which had fewer keys) keeps the user's
@@ -123,6 +131,9 @@ public struct Settings: Codable, Equatable {
         appLockNames = try values.decodeIfPresent([String: String].self, forKey: .appLockNames) ?? appLockNames
         appLockRelock = try values.decodeIfPresent(String.self, forKey: .appLockRelock) ?? appLockRelock
         appLockTouchID = try values.decodeIfPresent(Bool.self, forKey: .appLockTouchID) ?? appLockTouchID
+        appLockSites = try values.decodeIfPresent([String].self, forKey: .appLockSites) ?? appLockSites
+        appLockDelays = try values.decodeIfPresent([String: Int].self, forKey: .appLockDelays) ?? appLockDelays
+        appLockSiteDelays = try values.decodeIfPresent([String: Int].self, forKey: .appLockSiteDelays) ?? appLockSiteDelays
     }
 
     /// What sliding along `edge` does: the saved choice, or the default for that edge.
@@ -132,6 +143,16 @@ public struct Settings: Codable, Equatable {
 
     /// When a locked app asks again: the saved choice, or every time (an unknown name is every time too: the safe way round).
     public var appLockRelockChoice: AppLockRelock { AppLockRelock(rawValue: appLockRelock) ?? .everyTime }
+
+    /// When the app with this bundle identifier asks again: its own delay, or else the older one-for-all choice.
+    public func appLockDelay(forApp id: String) -> AppLockDelay {
+        appLockDelays[id].map(AppLockDelay.init(stored:)) ?? AppLockDelay(appLockRelockChoice)
+    }
+
+    /// When this website (by its entry) asks again: its own delay, or else one minute.
+    public func appLockDelay(forSite entry: String) -> AppLockDelay {
+        appLockSiteDelays[entry].map(AppLockDelay.init(stored:)) ?? .standard
+    }
 
     public func trackpadIsReversed(_ edge: TrackpadEdge) -> Bool { trackpadReversedEdges.contains(edge.rawValue) }
 

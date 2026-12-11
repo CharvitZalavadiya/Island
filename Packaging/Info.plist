@@ -15,7 +15,7 @@
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>1.6.0</string>
+    <string>1.7.0</string>
     <key>CFBundleVersion</key>
     <string>1</string>
     <key>LSUIElement</key>
@@ -44,6 +44,8 @@
     <string>Island turns down the sound of one app at a time when you move that app's slider in the Stats tab. It only listens to an app while its volume is turned down, and the sound never leaves your Mac.</string>
     <key>NSFocusStatusUsageDescription</key>
     <string>Island shows a small indicator in the notch while a Focus mode (like Do Not Disturb) is on.</string>
+    <key>NSAppleEventsUsageDescription</key>
+    <string>App lock reads which website is open in your browser (Brave, Chrome, Safari, Edge, Arc and others) so a website you locked asks for Touch ID or your password. It reads only the address of the open tab, and only while that browser is in front.</string>
     <key>NSDesktopFolderUsageDescription</key>
     <string>Island watches your screenshot folder (the Desktop by default) so new screenshots appear on the shelf.</string>
 </dict>

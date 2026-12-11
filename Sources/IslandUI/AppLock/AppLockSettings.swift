@@ -3,7 +3,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 import IslandCore
 
-/// App lock's settings, inside a `ToolPopup`: which apps ask, the password, and when they ask again. While the lock is on,
+/// App lock's settings, inside a `ToolPopup`: which apps and websites ask, the password, and when each asks again. While the lock is on,
 /// changing any of it first needs Touch ID or the password (otherwise anyone at the Mac could switch the lock off), and it asks
 /// again every time this is closed.
 struct AppLockSettings: View {
@@ -15,7 +15,7 @@ struct AppLockSettings: View {
                 AppLockGate(controller: controller)
             } else if !controller.hasPassword {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("Choose a password. Apps you lock ask for it, or for Touch ID, every time you open them.")
+                    Text("Choose a password. The apps and websites you lock ask for it, or for Touch ID, when you open them.")
                         .font(.system(size: 11.5))
                         .foregroundStyle(.white.opacity(0.65))
                         .fixedSize(horizontal: false, vertical: true)
@@ -129,6 +129,7 @@ private struct SetPasswordForm: View {
 private struct AppLockMain: View {
     let controller: AppLockController
     @State private var changingPassword = false
+    @State private var newSite = ""
 
     var body: some View {
         HStack(alignment: .top, spacing: 16) {
@@ -139,7 +140,6 @@ private struct AppLockMain: View {
                     SetPasswordForm(controller: controller, buttonTitle: "Save") { changingPassword = false }
                     PillButton(title: "Cancel") { changingPassword = false }
                 } else {
-                    relockMenu
                     if controller.touchIDAvailable {
                         Toggle("Touch ID", isOn: Binding(get: { controller.touchIDOffered }, set: { controller.setTouchID($0) }))
                             .toggleStyle(.switch)
@@ -148,7 +148,7 @@ private struct AppLockMain: View {
                             .font(.system(size: 11.5, weight: .medium))
                     }
                     PillButton(title: "Change password…") { changingPassword = true }
-                    Text("Works only while Island runs. Quit Island and these apps open without a password.")
+                    Text("Each app and website asks again after the time set beside it. Works only while Island runs: quit Island and they open without a password.")
                         .font(.system(size: 10.5))
                         .foregroundStyle(.white.opacity(0.5))
                         .fixedSize(horizontal: false, vertical: true)
@@ -156,9 +156,28 @@ private struct AppLockMain: View {
             }
             .frame(width: 214, alignment: .leading)
         }
+        .layoutPriority(1)
     }
 
     private var apps: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 10) {
+                appsSection
+                sitesSection
+                if let message = controller.message {
+                    Text(message).font(.system(size: 10.5)).foregroundStyle(IslandTheme.danger)
+                }
+            }
+        }
+        .scrollIndicators(.hidden)
+        // The usual Tools tab is 232 points tall; under the header that leaves about this much, so the lists scroll inside it. In
+        // Max and focus mode the popup is much taller, and the lists use all of it.
+        .frame(minHeight: 0, idealHeight: Self.listHeight, maxHeight: .infinity, alignment: .top)
+    }
+
+    private static let listHeight: CGFloat = 164
+
+    private var appsSection: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
                 Text("Locked apps").font(.system(size: 12, weight: .semibold))
@@ -171,19 +190,70 @@ private struct AppLockMain: View {
                     .foregroundStyle(.white.opacity(0.55))
                     .fixedSize(horizontal: false, vertical: true)
             } else {
-                ScrollView {
-                    VStack(spacing: 4) {
-                        ForEach(controller.lockedApps) { app in
-                            AppRow(app: app) { controller.removeApp(app.id) }
-                        }
+                VStack(spacing: 4) {
+                    ForEach(controller.lockedApps) { app in
+                        LockRow(
+                            icon: .app(app.id), name: app.name, delay: controller.delay(forApp: app.id), site: false,
+                            setDelay: { controller.setDelay($0, forApp: app.id) }, remove: { controller.removeApp(app.id) },
+                            removeHelp: "Stop locking \(app.name)")
                     }
                 }
-                .frame(maxHeight: 112)
-            }
-            if let message = controller.message {
-                Text(message).font(.system(size: 10.5)).foregroundStyle(IslandTheme.danger)
             }
         }
+    }
+
+    private var sitesSection: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text("Locked websites").font(.system(size: 12, weight: .semibold))
+                Spacer(minLength: 8)
+            }
+            HStack(spacing: 6) {
+                HStack(spacing: 6) {
+                    Image(systemName: "globe").font(.system(size: 10)).foregroundStyle(.white.opacity(0.5))
+                    SearchField(
+                        text: $newSite, placeholder: "web.whatsapp.com", focusesOnAppear: false,
+                        onSubmit: addSite, onCancel: { newSite = "" })
+                }
+                .padding(.horizontal, 10)
+                .frame(height: 26)
+                .background(Color.white.opacity(0.1), in: Capsule())
+                PillButton(title: "Add site", prominent: true, tint: IslandTheme.appLock, height: 26, action: addSite)
+            }
+            if controller.lockedSites.isEmpty {
+                Text("None yet. A locked website, and every page under it, asks for Touch ID or the password in Island's browser and in Safari, Brave, Chrome, Edge, Arc, Vivaldi and Opera. Firefox cannot be read.")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.white.opacity(0.55))
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                VStack(spacing: 4) {
+                    ForEach(controller.lockedSites, id: \.self) { entry in
+                        LockRow(
+                            icon: .site, name: entry, delay: controller.delay(forSite: entry), site: true,
+                            setDelay: { controller.setDelay($0, forSite: entry) }, remove: { controller.removeSite(entry) },
+                            removeHelp: "Stop locking \(entry)")
+                    }
+                }
+            }
+            if !controller.browserAccessProblems.isEmpty { browserAccessNotice }
+        }
+    }
+
+    /// A browser Island may not read the open page of: websites cannot be locked in it until the person allows it.
+    private var browserAccessNotice: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("Island is not allowed to see which page is open in \(controller.browserAccessProblems.joined(separator: ", ")), so websites are not locked there yet. Turn Island on for it in System Settings, Privacy & Security, Automation.")
+                .font(.system(size: 10.5))
+                .foregroundStyle(IslandTheme.keepAwake)
+                .fixedSize(horizontal: false, vertical: true)
+            PillButton(title: "Open Automation settings") {
+                if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Automation") { NSWorkspace.shared.open(url) }
+            }
+        }
+    }
+
+    private func addSite() {
+        if controller.addSite(newSite) { newSite = "" }
     }
 
     private var addMenu: some View {
@@ -213,29 +283,6 @@ private struct AppLockMain: View {
         .fixedSize()
     }
 
-    private var relockMenu: some View {
-        Menu {
-            ForEach(AppLockRelock.allCases, id: \.self) { choice in
-                Button(choice.title) { controller.setRelock(choice) }
-            }
-        } label: {
-            HStack(spacing: 6) {
-                Text("Ask again: \(controller.relock.title.lowercasedFirst)").lineLimit(1)
-                Image(systemName: "chevron.up.chevron.down").font(.system(size: 8, weight: .bold))
-            }
-            .font(.system(size: 11.5, weight: .semibold))
-            .foregroundStyle(IslandTheme.appLock)
-            .padding(.horizontal, 10)
-            .frame(height: 26)
-            .background(IslandTheme.appLock.opacity(0.18), in: Capsule())
-        }
-        .menuStyle(.button)
-        .buttonStyle(.plain)
-        .menuIndicator(.hidden)
-        .fixedSize()
-        .help("How soon an app asks again after you opened it")
-    }
-
     private func chooseApp() {
         let panel = NSOpenPanel()
         panel.title = "Choose an app to lock"
@@ -250,15 +297,30 @@ private struct AppLockMain: View {
     }
 }
 
-private struct AppRow: View {
-    let app: AppLockController.App
+/// One locked app or website: what it is, when it asks again (a menu), and a button to stop locking it.
+private struct LockRow: View {
+    enum Icon {
+        case app(String)
+        case site
+    }
+
+    let icon: Icon
+    let name: String
+    let delay: AppLockDelay
+    let site: Bool
+    let setDelay: (AppLockDelay) -> Void
     let remove: () -> Void
+    let removeHelp: String
 
     var body: some View {
         HStack(spacing: 8) {
-            Image(nsImage: AppIcons.icon(forBundleID: app.id)).resizable().frame(width: 18, height: 18)
-            Text(app.name).font(.system(size: 11.5, weight: .medium)).lineLimit(1)
+            switch icon {
+            case .app(let id): Image(nsImage: AppIcons.icon(forBundleID: id)).resizable().frame(width: 18, height: 18)
+            case .site: Image(systemName: "globe").font(.system(size: 13)).foregroundStyle(IslandTheme.appLock).frame(width: 18, height: 18)
+            }
+            Text(name).font(.system(size: 11.5, weight: .medium)).lineLimit(1).truncationMode(.middle)
             Spacer(minLength: 4)
+            delayMenu
             Button(action: remove) {
                 Image(systemName: "xmark")
                     .font(.system(size: 8.5, weight: .bold))
@@ -268,15 +330,62 @@ private struct AppRow: View {
                     .contentShape(Circle())
             }
             .buttonStyle(.plain)
-            .help("Stop locking \(app.name)")
+            .help(removeHelp)
         }
         .padding(.horizontal, 8)
         .frame(height: 26)
         .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 8))
     }
+
+    private var delayMenu: some View {
+        Menu {
+            ForEach(AppLockDelay.presets, id: \.stored) { choice in
+                Button { setDelay(choice) } label: {
+                    if choice == delay { Label(choice.title(site: site), systemImage: "checkmark") } else { Text(choice.title(site: site)) }
+                }
+            }
+            Divider()
+            Button("Other…") {
+                if let chosen = AppLockDelayPrompt.ask(current: delay, name: name) { setDelay(chosen) }
+            }
+        } label: {
+            HStack(spacing: 4) {
+                Text(delay.shortTitle).lineLimit(1)
+                Image(systemName: "chevron.up.chevron.down").font(.system(size: 7, weight: .bold))
+            }
+            .font(.system(size: 10.5, weight: .semibold))
+            .foregroundStyle(IslandTheme.appLock)
+            .padding(.horizontal, 8)
+            .frame(height: 20)
+            .background(IslandTheme.appLock.opacity(0.18), in: Capsule())
+        }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help("How soon \(name) asks again after you have been away from it")
+    }
 }
 
-private extension String {
-    /// "Every time" → "every time", for use in the middle of a sentence.
-    var lowercasedFirst: String { prefix(1).lowercased() + dropFirst() }
+/// "Other…": asks for a number of minutes in a small dialog.
+@MainActor
+enum AppLockDelayPrompt {
+    static func ask(current: AppLockDelay, name: String) -> AppLockDelay? {
+        let alert = NSAlert()
+        alert.messageText = "Ask for \(name) again after…"
+        alert.informativeText = "How many minutes away from it before it asks for the password again (1 to \(AppLockDelay.longestMinutes))."
+        alert.addButton(withTitle: "Save")
+        alert.addButton(withTitle: "Cancel")
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 120, height: 24))
+        field.stringValue = String(current.wholeMinutes ?? 1)
+        field.alignment = .right
+        alert.accessoryView = field
+        alert.window.level = IslandWindowLevel.dialog          // above the island, which may be a big card in focus mode
+        alert.window.initialFirstResponder = field
+        NSApp.activate(ignoringOtherApps: true)
+        guard alert.runModal() == .alertFirstButtonReturn else { return nil }
+        guard let minutes = Int(field.stringValue.trimmingCharacters(in: .whitespaces)), minutes >= 1 else { return nil }
+        return .minutes(minutes)
+    }
 }
+

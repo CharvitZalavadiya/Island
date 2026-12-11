@@ -293,6 +293,8 @@ final class BrowserController {
     private(set) var isEditingAddress = false
     /// Changes when a new tab asks for the address bar to take the keyboard.
     private(set) var addressFocusRequest = 0
+    /// The address that was just sent with Return, until the bar lets go of the keyboard (see `addressEditingChanged`).
+    @ObservationIgnored private var submittedAddress: String?
     private(set) var tabs: BrowserTabList
 
     @ObservationIgnored private let injectedDataStore: WKWebsiteDataStore?
@@ -369,8 +371,13 @@ final class BrowserController {
         selectedPage?.message = nil
     }
 
-    /// The address bar takes the keyboard by itself on a tab that is blank and has nothing to open.
-    var wantsAddressFocus: Bool { !hasPage && tabs.selectedEntry?.url == nil && !(selectedPage?.isOpening ?? false) }
+    /// After an address was sent: the page, once it has a place in the window, takes the keyboard (the address bar let go of it).
+    func focusPageSoon() {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in
+            guard let view = self?.webView, let window = view.window else { return }
+            window.makeFirstResponder(view)
+        }
+    }
 
     /// What a tab is called in the sidebar, awake or asleep.
     func displayTitle(of entry: BrowserTabList.Entry) -> String {
@@ -433,6 +440,7 @@ final class BrowserController {
             if let id = tabs.selected { lastWatched[id] = now() }
             scheduleSleepCheck()
             address = url.absoluteString
+            submittedAddress = address
             save()
         }
     }
@@ -460,7 +468,14 @@ final class BrowserController {
     /// The person is typing in it (or has stopped without pressing Return).
     func addressEditingChanged(_ editing: Bool) {
         isEditingAddress = editing
-        if !editing { resetAddress() }
+        guard !editing else { return }
+        // Return was just pressed and the bar let go of the keyboard: it keeps what was sent until the page's own address arrives.
+        if let sent = submittedAddress, address == sent {
+            submittedAddress = nil
+            return
+        }
+        submittedAddress = nil
+        resetAddress()
     }
 
     /// Puts the page's address back in the bar (after Escape, leaving it, or switching tab).
@@ -489,7 +504,6 @@ final class BrowserController {
         }
         ensureSelectedLoaded()
         resetAddress()
-        if wantsAddressFocus { addressFocusRequest += 1 }
         save()
     }
 
@@ -514,7 +528,6 @@ final class BrowserController {
         if wasSelected {
             ensureSelectedLoaded()
             resetAddress()
-            if wantsAddressFocus { addressFocusRequest += 1 }
         }
         save()
     }

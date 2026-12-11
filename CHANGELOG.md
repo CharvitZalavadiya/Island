@@ -1,5 +1,32 @@
 # Changelog
 
+## 1.7.0
+
+- **App lock: lock websites.** In *Tools → App lock*, a new *Locked websites* list takes a site's address (`youtube.com`, or a
+  whole address). It locks that site and every page under it (`youtube.com` covers `www.youtube.com/watch?v=…`, `m.youtube.com`
+  and the rest, but not `notyoutube.com`). In Island's Web tab a card replaces the page, and any sound it was playing is paused.
+  In **Brave, Chrome, Edge, Arc, Vivaldi, Opera and Safari** Island reads the address of the front tab (only while that browser is
+  in front) and puts the usual cover over its window, so a site is locked in your own browser too. macOS asks once whether Island
+  may control the browser (Privacy & Security → Automation); until you allow it the settings say that websites are not locked
+  there yet. **Firefox cannot be read**, so websites cannot be locked in it. A website open in Island and in another browser is one
+  lock with one clock.
+- **App lock: each app and website has its own time before it asks again.** A menu beside each entry offers every time, 1, 5, 15,
+  30 or 60 minutes, *Other…* (your own number of minutes, up to a day) or only until the app (or Island) quits. New entries start at
+  one minute; apps locked before this keep the single *Ask again* setting they had until you change them, and that menu is gone.
+  A website counts as away when it is not on screen (another tab or app, or the island closed).
+- **App lock: a simpler card.** The lock card now has only the password box, *Open* and Touch ID. *Use Mac password*, *Not now*,
+  *Quit Island* and the small print are gone; Esc still takes an app's cover away, and so does going to another app. Settings can
+  still be unlocked with the Mac's own password. In Max and focus mode the App lock settings now use the whole popup instead of
+  a clipped strip.
+- **GitHub tab: merge.** A **Merge** button after *Approve* in the review panel. It takes two presses (*Merge anyway?* when the
+  checks are not passing), merges the commit you looked at, and is off for drafts and conflicts; GitHub's own reason is shown if it
+  refuses. A merge commit is the default; a small menu offers squash and rebase where the repository allows them.
+- **GitHub tab: the discussion in Max and focus mode.** Under the description, the reviews (approved, changes requested, with their
+  words), the comments and the comments on code are listed oldest first. The usual island is unchanged.
+- **Web tab.** The address bar no longer keeps the keyboard (the blinking cursor stays away unless you press **+**, or Home, and it
+  lets go after Return or Escape). The buttons are reordered: Home takes the bookmark's place; **+**, the bookmark star, *Open in
+  your own browser* and the menu follow the address bar.
+
 ## 1.6.0
 
 - **A banner for an agent's request chimes once** ("Ping") when it comes up, so you notice it; a finished turn stays quiet.

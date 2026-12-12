@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.7.2
+
+- **Widgets on the lock screen (Tools → Widgets).** Cards now show over the Mac's lock screen: *Now playing* (with play, pause,
+  skip and a *Lyrics* button), *Keep awake* (time left and a *Turn off* button), *Focus timer*, and, if you switch them on,
+  *Next event*, *Tasks* and *System*. They are on by default with Now playing, Keep awake and Focus timer, and a card only
+  appears when it has something to show.
+- **Your own order and place.** Drag the cards in the settings list to put them in the order you want, and pick one of nine places
+  (top, middle or bottom; left, center or right) on a small 3×3 grid. *Preview* shows the cards for a few seconds on the desktop.
+- **Lyrics are opt-in.** *Lyrics* looks the song up on lrclib.net, so it sends the title, artist, album and length of the playing
+  track; it is off until you switch it on. Event and task titles stay hidden on the lock screen unless you allow them.
+
 ## 1.7.1
 
 - **A much smaller download:** the disk image is about 4.9 MB instead of 10.9 MB. The app no longer carries the names of its own

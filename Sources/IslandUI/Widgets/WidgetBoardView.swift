@@ -285,13 +285,32 @@ private struct FocusTimerCard: View {
 private struct TasksCard: View {
     let info: WidgetCard.TaskInfo
 
+    private static let rowHeight: CGFloat = 16
+    private static let rowSpacing: CGFloat = 4
+
+    /// Every task that is left, one line each. The list is as tall as it needs to be, up to about half the screen (a very long
+    /// list then scrolls), so the board never grows off the screen.
+    private var titles: some View {
+        let rows = CGFloat(info.titles.count)
+        let natural = rows * Self.rowHeight + max(rows - 1, 0) * Self.rowSpacing
+        let room = max((NSScreen.main?.frame.height ?? 800) * 0.5, 160)
+        return ScrollView(.vertical, showsIndicators: false) {
+            VStack(alignment: .leading, spacing: Self.rowSpacing) {
+                ForEach(Array(info.titles.enumerated()), id: \.offset) { _, title in
+                    Text(title).font(.system(size: 12)).foregroundStyle(.white.opacity(0.65)).lineLimit(1)
+                        .frame(height: Self.rowHeight, alignment: .leading)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .frame(height: min(natural, room))
+    }
+
     var body: some View {
         CardFrame(kind: .tasks) {
             label("Tasks", symbol: "checklist", tint: IslandTheme.tasks)
             Text(info.count == 1 ? "1 task to do" : "\(info.count) tasks to do").font(.system(size: 15, weight: .semibold))
-            ForEach(Array(info.titles.enumerated()), id: \.offset) { _, title in
-                Text(title).font(.system(size: 12)).foregroundStyle(.white.opacity(0.65)).lineLimit(1)
-            }
+            if !info.titles.isEmpty { titles }
         }
     }
 }

@@ -49,7 +49,7 @@ enum WidgetCard: Identifiable, Equatable {
 
     struct TaskInfo: Equatable {
         var count: Int
-        /// The first few titles; empty when the person has not allowed titles on the lock screen.
+        /// Every task that is left, in the list's order; empty when the person has not allowed titles on the lock screen.
         var titles: [String]
     }
 
@@ -331,7 +331,7 @@ final class WidgetBoardController {
             case .tasks:
                 let open = tasks.items.filter { !$0.isCompleted }
                 guard !open.isEmpty else { return nil }
-                return .tasks(.init(count: open.count, titles: showsDetails ? open.prefix(3).map(\.title) : []))
+                return .tasks(.init(count: open.count, titles: showsDetails ? open.map(\.title) : []))
             case .systemStats:
                 let memory = stats.memoryTotalBytes > 0 ? Double(stats.memoryUsedBytes) / Double(stats.memoryTotalBytes) : 0
                 return .systemStats(.init(cpu: stats.cpuPercent / 100, memory: memory))

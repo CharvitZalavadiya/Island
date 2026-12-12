@@ -48,6 +48,8 @@ final class NowPlayingController {
         case minimalView
         /// A trackpad edge is set to skip through what is playing.
         case trackpad
+        /// The widget board is up (over the lock screen, or as a preview).
+        case widgets
     }
 
     private(set) var status: Status = .stopped

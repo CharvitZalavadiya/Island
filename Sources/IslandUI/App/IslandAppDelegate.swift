@@ -5,7 +5,7 @@ import IslandCore
 public final class IslandAppDelegate: NSObject, NSApplicationDelegate {
     private var model: IslandModel?
     private var services: IslandServices?
-    private var panelController: IslandPanelController?
+    private var displays: IslandDisplaysController?
     private var terminationSignal: DispatchSourceSignal?
 
     public func applicationDidFinishLaunching(_ notification: Notification) {
@@ -40,12 +40,19 @@ public final class IslandAppDelegate: NSObject, NSApplicationDelegate {
             for kind in LiveActivityKind.allCases { model.setActivity(kind, active: true) }
         }
 
-        let controller = IslandPanelController(model: model, services: services)
-        controller.simulatesNoNotch = options.simulateNoNotch
-        controller.show()
+        // One island for each display (see `IslandDisplaysController`).
+        let simulatesNoNotch = options.simulateNoNotch
+        let activation = SystemAppActivation(tracker: PreviousAppTracker())
+        let displays = IslandDisplaysController(model: model) { id, displayModel in
+            let controller = IslandPanelController(
+                model: displayModel, services: services, displayID: id == IslandDisplaysController.fallbackID ? nil : id, activation: activation)
+            controller.simulatesNoNotch = simulatesNoNotch
+            return controller
+        }
+        displays.start()
         self.model = model
         self.services = services
-        self.panelController = controller
+        self.displays = displays
 
         services.start()
         // `--debug-start-pomodoro` starts the timer at launch, so CPU use can be measured while it runs.
@@ -53,7 +60,10 @@ public final class IslandAppDelegate: NSObject, NSApplicationDelegate {
         services.alerts.start()
         if let name = options.debugOpenTab, let tab = IslandTab(rawValue: name) {
             model.selectedTab = tab
-            model.isPinned = true
+            // The home display's island (the first one) is pinned open.
+            if let first = DisplaySelection.home(of: IslandDisplaysController.systemDisplays()), let island = displays.model(for: first.id) {
+                island.isPinned = true
+            }
         }
         if options.debugAlert { services.alerts.showSample() }
         if options.debugUpdateNow { Task { @MainActor in await services.update.runDebugUpdateNow() } }

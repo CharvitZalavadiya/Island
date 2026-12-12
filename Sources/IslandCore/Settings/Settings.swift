@@ -2,6 +2,9 @@ import Foundation
 
 public struct Settings: Codable, Equatable {
     public var hoverOpens = true
+    /// With more than one display, every display has an island of its own at its top center (see `DisplaySelection`). Off keeps
+    /// it on the display with the notch (or the first one).
+    public var showOnOtherDisplays = true
     public var collapseDelay: TimeInterval = 0.4
     public var mascotID = "ghost"
     public var shuffleMascots = false
@@ -63,6 +66,18 @@ public struct Settings: Codable, Equatable {
     public var appLockSiteDelays: [String: Int] = [:]
     /// Touch ID is tried first, where this Mac has it.
     public var appLockTouchID = true
+    /// The widget cards (the Tools tab's *Widgets*): shown over the Mac's lock screen while it is locked. On from the start.
+    public var widgetsEnabled = true
+    /// The cards in the person's order, and which of them are switched on (see `WidgetCards`). To begin with the ones that only show
+    /// when they have something to say: what is playing, keep awake and the Focus timer. The ones that can show private titles, and the
+    /// one that is always there (the system), are for the person to switch on.
+    public var widgetCardOrder: [String] = []
+    public var widgetCardsOn: [String] = [WidgetCardKind.nowPlaying, .keepAwake, .focusTimer].map(\.rawValue)
+    public var widgetPosition = WidgetPosition.bottomCenter.rawValue
+    /// Look lyrics up for the song that is playing (this sends its title, artist, album and length to lrclib.net). Off from the start.
+    public var widgetLyrics = false
+    /// Show what is private (event and task titles) on the lock screen too. Off from the start: only times and counts show.
+    public var widgetShowDetails = false
     /// Which tasks the Tasks tab shows: "local" (Island's own list) or "todoist".
     public var tasksSource = "local"
     /// Island looks for a newer version on GitHub now and then (at most about once a day) and says so in Settings.
@@ -77,13 +92,16 @@ public struct Settings: Codable, Equatable {
     public init() {}
 
     private enum CodingKeys: String, CodingKey {
-        case hoverOpens, collapseDelay, mascotID, shuffleMascots, focusMinutes, shortBreakMinutes, longBreakMinutes
+        case hoverOpens, showOnOtherDisplays, collapseDelay, mascotID, shuffleMascots, focusMinutes, shortBreakMinutes, longBreakMinutes
         case longBreakEvery, autoChain, launchAtLogin, tabOrder, hiddenTabs, cameraMirrored, lockSounds, ambientSound, ambientVolume
         case mediaInMinimalView, tasksSource, checkForUpdates, lastUpdateCheck
         case trackpadEnabled, trackpadActions, trackpadReversedEdges, trackpadEdgeMM, trackpadSensitivity
         case trackpadTapsEnabled, trackpadTapActions, trackpadTapApps, trackpadTapShortcuts
         case appLockEnabled, appLockApps, appLockNames, appLockRelock, appLockTouchID
         case appLockSites, appLockDelays, appLockSiteDelays
+        // The first two are saved under new names: the widgets were first off by default, and a file written then must not keep them off.
+        case widgetsEnabled = "widgetBoardOn", widgetCardsOn = "widgetCardsChosen"
+        case widgetCardOrder, widgetPosition, widgetLyrics, widgetShowDetails
     }
 
     /// Every key is optional, so a settings file written by an older Island (which had fewer keys) keeps the user's
@@ -92,6 +110,7 @@ public struct Settings: Codable, Equatable {
         self.init()
         let values = try decoder.container(keyedBy: CodingKeys.self)
         hoverOpens = try values.decodeIfPresent(Bool.self, forKey: .hoverOpens) ?? hoverOpens
+        showOnOtherDisplays = try values.decodeIfPresent(Bool.self, forKey: .showOnOtherDisplays) ?? showOnOtherDisplays
         collapseDelay = Self.clamp(
             try values.decodeIfPresent(TimeInterval.self, forKey: .collapseDelay) ?? collapseDelay, 0.1...2)
         mascotID = try values.decodeIfPresent(String.self, forKey: .mascotID) ?? mascotID
@@ -134,6 +153,12 @@ public struct Settings: Codable, Equatable {
         appLockSites = try values.decodeIfPresent([String].self, forKey: .appLockSites) ?? appLockSites
         appLockDelays = try values.decodeIfPresent([String: Int].self, forKey: .appLockDelays) ?? appLockDelays
         appLockSiteDelays = try values.decodeIfPresent([String: Int].self, forKey: .appLockSiteDelays) ?? appLockSiteDelays
+        widgetsEnabled = try values.decodeIfPresent(Bool.self, forKey: .widgetsEnabled) ?? widgetsEnabled
+        widgetCardOrder = try values.decodeIfPresent([String].self, forKey: .widgetCardOrder) ?? widgetCardOrder
+        widgetCardsOn = try values.decodeIfPresent([String].self, forKey: .widgetCardsOn) ?? widgetCardsOn
+        widgetPosition = try values.decodeIfPresent(String.self, forKey: .widgetPosition) ?? widgetPosition
+        widgetLyrics = try values.decodeIfPresent(Bool.self, forKey: .widgetLyrics) ?? widgetLyrics
+        widgetShowDetails = try values.decodeIfPresent(Bool.self, forKey: .widgetShowDetails) ?? widgetShowDetails
     }
 
     /// What sliding along `edge` does: the saved choice, or the default for that edge.
@@ -153,6 +178,12 @@ public struct Settings: Codable, Equatable {
     public func appLockDelay(forSite entry: String) -> AppLockDelay {
         appLockSiteDelays[entry].map(AppLockDelay.init(stored:)) ?? .standard
     }
+
+    /// Where the widget board sits (an unknown name is the middle of the bottom edge).
+    public var widgetPositionChoice: WidgetPosition { WidgetPosition(rawValue: widgetPosition) ?? .bottomCenter }
+
+    /// The cards that are on, in the person's order.
+    public var widgetActiveCards: [WidgetCardKind] { WidgetCards.active(order: widgetCardOrder, on: widgetCardsOn) }
 
     public func trackpadIsReversed(_ edge: TrackpadEdge) -> Bool { trackpadReversedEdges.contains(edge.rawValue) }
 

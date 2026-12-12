@@ -125,12 +125,13 @@ public final class IslandPanelController: NSObject {
     private var scrollAccumulator: CGFloat = 0
     private var scrollDidSwitch = false
 
-    public init(model: IslandModel, services: IslandServices) {
+    init(model: IslandModel, services: IslandServices, displayID: UInt32? = nil, activation: AppActivating? = nil) {
         self.model = model
         self.services = services
+        self.displayID = displayID
         let settings = model.settings.settings
         machine = ExpansionStateMachine(hoverOpens: settings.hoverOpens, collapseDelay: settings.collapseDelay)
-        let activation = SystemAppActivation(tracker: PreviousAppTracker())
+        let activation = activation ?? SystemAppActivation(tracker: PreviousAppTracker())
         self.activation = activation
         focusStage = FocusStage(activation: activation)
         super.init()
@@ -197,12 +198,60 @@ public final class IslandPanelController: NSObject {
             MainActor.assumeIsolated { self?.handleScroll(event) }
             return event
         }
-        NotificationCenter.default.addObserver(
+        screenObserver = NotificationCenter.default.addObserver(
             forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
         ) { [weak self] _ in
             MainActor.assumeIsolated { self?.updateFrame() }
         }
     }
+
+    private var screenObserver: Any?
+    private var isShutDown = false
+
+    /// Puts the panel back where it belongs and on screen.
+    func refresh() {
+        guard !isShutDown else { return }
+        updateFrame()
+        if !panel.isVisible { panel.orderFrontRegardless() }
+    }
+    /// Whether the island is open (or pinned) right now. The coordinator asks before it takes a display's island away.
+    var isOpen: Bool { model.mode == .expanded || model.isPinned || model.isFocusView }
+
+    /// Takes this island off its display and stops everything it watches (its display was unplugged, or the island was switched
+    /// off for other displays).
+    func shutdown() {
+        guard !isShutDown else { return }
+        isShutDown = true
+        if model.isFocusView {
+            model.isFocusView = false
+            focusStage.hide(restoreFocus: false)
+        }
+        for monitor in pointerMonitors + keyboardMonitors { NSEvent.removeMonitor(monitor) }
+        pointerMonitors = []
+        keyboardMonitors = []
+        if let scrollMonitor { NSEvent.removeMonitor(scrollMonitor) }
+        scrollMonitor = nil
+        if let screenObserver { NotificationCenter.default.removeObserver(screenObserver) }
+        screenObserver = nil
+        collapseTimer?.invalidate()
+        suspensionTimer?.invalidate()
+        dragWatchTimer?.invalidate()
+        collapseTimer = nil
+        suspensionTimer = nil
+        dragWatchTimer = nil
+        // The pointer was over this island: the banners' countdowns are no longer held by it.
+        if pointerIsOverIsland {
+            services.alerts.holdDismiss(false)
+            services.agents.holdBanner(false)
+            pointerIsOverIsland = false
+        }
+        panel.orderOut(nil)
+        panel.close()
+    }
+
+    /// The panel's frame, for tests.
+    var panelFrame: CGRect { panel.frame }
+    var isPanelVisible: Bool { panel.isVisible }
 
     // MARK: Hovering
 
@@ -391,10 +440,20 @@ public final class IslandPanelController: NSObject {
         panel.setFrame(frame, display: true, animate: panel.isVisible)
     }
 
-    /// The screen with a notch if there is one, otherwise the main screen.
+    /// The display this island belongs to: the screen with this number (see `displayID(of:)`), or nil for the home display (the
+    /// one with a notch, else the first). With several displays each has an island of its own (`IslandDisplaysController`).
+    let displayID: UInt32?
+
+    static func displayID(of screen: NSScreen) -> UInt32? {
+        (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value
+    }
+
+    /// The display this island is on; nil when that display is no longer connected (it is being removed then).
     private func targetScreen() -> NSScreen? {
-        // Without a notch anywhere, the screen with the menu bar (the first one), not whichever has the keyboard focus.
-        NSScreen.screens.first { $0.safeAreaInsets.top > 0 } ?? NSScreen.screens.first ?? NSScreen.main
+        if let displayID { return NSScreen.screens.first { Self.displayID(of: $0) == displayID } }
+        // The Mac's own screen, else one with a notch, else the screen with the menu bar (the first one), not whichever has the keyboard focus.
+        return NSScreen.screens.first { Self.displayID(of: $0).map { CGDisplayIsBuiltin($0) != 0 } ?? false }
+            ?? NSScreen.screens.first { $0.safeAreaInsets.top > 0 } ?? NSScreen.screens.first ?? NSScreen.main
     }
 
     /// Set for a copy started with `--simulate-no-notch`: shows the artificial notch even on a screen that has a real one.
@@ -485,8 +544,9 @@ public final class IslandPanelController: NSObject {
         } onChange: { [weak self] in
             // `onChange` fires before the new value lands, so hop to the next main-actor turn.
             Task { @MainActor [weak self] in
-                self?.modelDidChange()
-                self?.observeModel()
+                guard let self, !self.isShutDown else { return }
+                self.modelDidChange()
+                self.observeModel()
             }
         }
     }

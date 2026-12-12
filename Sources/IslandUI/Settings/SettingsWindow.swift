@@ -58,6 +58,15 @@ struct SettingsView: View {
                 )
                 .font(.caption)
                 .foregroundStyle(.secondary)
+                // On by default. With more than one display connected, each has its own island at its top center.
+                Toggle("Show on every display", isOn: binding(\.showOnOtherDisplays))
+                Text(
+                    current.showOnOtherDisplays
+                        ? "The Mac's display and every external display have an island of their own at the top center: move the pointer there and it opens."
+                        : "Only the Mac's own display has the island."
+                )
+                .font(.caption)
+                .foregroundStyle(.secondary)
                 LabeledContent("Close delay") {
                     HStack {
                         Slider(value: binding(\.collapseDelay), in: 0.1...2, step: 0.1).frame(width: 160)
@@ -192,7 +201,7 @@ struct SettingsView: View {
 
 /// Reorders the tab rows while one is dragged over another: the dragged row takes the place of the row it is over, at once,
 /// so the rows slide as it moves. The order is saved with every move, so letting go anywhere leaves it where it was dropped.
-private struct TabDropDelegate: DropDelegate {
+struct TabDropDelegate: DropDelegate {
     let target: String
     @Binding var dragging: String?
     let order: [String]

@@ -63,6 +63,9 @@ final class StatsSampler {
         self.speedTestRunner = speedTestRunner
     }
 
+    /// Whether it is sampling now (something that starts it only for a while stops it again only if it was not already running).
+    var isRunning: Bool { timer != nil }
+
     func start() {
         guard timer == nil else { return }
         sample()

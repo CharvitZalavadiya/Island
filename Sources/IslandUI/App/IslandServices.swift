@@ -34,6 +34,8 @@ public final class IslandServices {
     let nowPlaying: NowPlayingController
     let trackpad: TrackpadController
     let appLock: AppLockController
+    let widgets: WidgetBoardController
+    private let widgetPresenter: WidgetWindowPresenter
     let agents: AgentsController
     let mediaMonitor: MediaActivityMonitor
     let cameraSession: AVCaptureSession
@@ -125,6 +127,11 @@ public final class IslandServices {
         settings = model.settings
         tasks = TasksController(
             store: TaskStore(store: FileStore(url: supportDirectory.appendingPathComponent("tasks.json"), defaultValue: [])))
+        // The widget board: cards over the lock screen (off until switched on in the Tools tab).
+        widgetPresenter = WidgetWindowPresenter()
+        widgets = WidgetBoardController(
+            settings: model.settings, nowPlaying: nowPlaying, pomodoro: pomodoro, tasks: tasks, stats: stats, keepAwake: keepAwake, calendar: calendarSource,
+            presenter: widgetPresenter)
         // A pull request clicked in a Teams message opens for review in the GitHub tab.
         teams.openPullRequest = { [weak model, weak github] link in
             guard let model, let github else { return }
@@ -164,6 +171,7 @@ public final class IslandServices {
         mediaMonitor.start()
         trackpad.start()
         appLock.start()
+        widgets.start()
         agents.start()
         update.startAutomaticChecks()
         startScreenshotWatcher()
@@ -186,6 +194,8 @@ public final class IslandServices {
         mixer.shutdown()   // every app plays at full volume again
         trackpad.shutdown()   // and the pointer follows the trackpad again
         appLock.shutdown()    // and no cover is left over any app
+        widgets.shutdown()    // and no card is left over the lock screen
+        widgetPresenter.shutdown()
         agents.shutdown()     // and every waiting Claude Code hook falls back to its own prompt
         keepAwake.willTerminate()
     }

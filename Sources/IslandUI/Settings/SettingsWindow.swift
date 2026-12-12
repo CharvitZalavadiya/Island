@@ -58,6 +58,15 @@ struct SettingsView: View {
                 )
                 .font(.caption)
                 .foregroundStyle(.secondary)
+                // On by default. With more than one display connected, each has its own island at its top center.
+                Toggle("Show on every display", isOn: binding(\.showOnOtherDisplays))
+                Text(
+                    current.showOnOtherDisplays
+                        ? "The Mac's display and every external display have an island of their own at the top center: move the pointer there and it opens."
+                        : "Only the Mac's own display has the island."
+                )
+                .font(.caption)
+                .foregroundStyle(.secondary)
                 LabeledContent("Close delay") {
                     HStack {
                         Slider(value: binding(\.collapseDelay), in: 0.1...2, step: 0.1).frame(width: 160)

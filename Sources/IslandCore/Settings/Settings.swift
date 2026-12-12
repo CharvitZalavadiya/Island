@@ -2,6 +2,9 @@ import Foundation
 
 public struct Settings: Codable, Equatable {
     public var hoverOpens = true
+    /// With more than one display, every display has an island of its own at its top center (see `DisplaySelection`). Off keeps
+    /// it on the display with the notch (or the first one).
+    public var showOnOtherDisplays = true
     public var collapseDelay: TimeInterval = 0.4
     public var mascotID = "ghost"
     public var shuffleMascots = false
@@ -89,7 +92,7 @@ public struct Settings: Codable, Equatable {
     public init() {}
 
     private enum CodingKeys: String, CodingKey {
-        case hoverOpens, collapseDelay, mascotID, shuffleMascots, focusMinutes, shortBreakMinutes, longBreakMinutes
+        case hoverOpens, showOnOtherDisplays, collapseDelay, mascotID, shuffleMascots, focusMinutes, shortBreakMinutes, longBreakMinutes
         case longBreakEvery, autoChain, launchAtLogin, tabOrder, hiddenTabs, cameraMirrored, lockSounds, ambientSound, ambientVolume
         case mediaInMinimalView, tasksSource, checkForUpdates, lastUpdateCheck
         case trackpadEnabled, trackpadActions, trackpadReversedEdges, trackpadEdgeMM, trackpadSensitivity
@@ -107,6 +110,7 @@ public struct Settings: Codable, Equatable {
         self.init()
         let values = try decoder.container(keyedBy: CodingKeys.self)
         hoverOpens = try values.decodeIfPresent(Bool.self, forKey: .hoverOpens) ?? hoverOpens
+        showOnOtherDisplays = try values.decodeIfPresent(Bool.self, forKey: .showOnOtherDisplays) ?? showOnOtherDisplays
         collapseDelay = Self.clamp(
             try values.decodeIfPresent(TimeInterval.self, forKey: .collapseDelay) ?? collapseDelay, 0.1...2)
         mascotID = try values.decodeIfPresent(String.self, forKey: .mascotID) ?? mascotID

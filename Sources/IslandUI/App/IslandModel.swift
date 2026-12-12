@@ -71,6 +71,22 @@ public enum LiveActivityKind: Hashable, CaseIterable {
     case media
 }
 
+/// What every display's island shows alike: the live activities, the banners, the agents' count and the tab. One of these is
+/// shared by the model each display has (see `IslandModel.makeDisplayModel`).
+@Observable
+@MainActor
+final class IslandSharedState {
+    var activities: Set<LiveActivityKind> = []
+    var alert: EventAlert?
+    var agentBanner: AgentCard?
+    var agentMoreCount = 0
+    var agentPendingCount = 0
+    var requestedTab: IslandTab = .focus
+}
+
+/// What the island shows. With several displays each has its own island, with its own model: what belongs to one display (open or
+/// closed, pinned, Max, focus mode, its size) is kept per model, and the rest (the live activities, banners, the tab, the settings)
+/// is shared by all of them, so a banner, a playing track or the tab that is open looks the same on every display.
 @Observable
 @MainActor
 public final class IslandModel {
@@ -84,7 +100,10 @@ public final class IslandModel {
         }
         set { requestedTab = newValue }
     }
-    private var requestedTab: IslandTab = .focus
+    private var requestedTab: IslandTab {
+        get { shared.requestedTab }
+        set { shared.requestedTab = newValue }
+    }
     /// While pinned the island stays open. Not remembered between launches, so Island never opens by surprise.
     public var isPinned = false
     /// Max mode: the open island is as big as most of the screen. It closes by itself like any open island (pin it to keep it
@@ -95,21 +114,48 @@ public final class IslandModel {
     public var isFocusView = false
     /// The size the open island's content is laid out at: the usual size, or the Max size set by the panel controller.
     public internal(set) var contentSize: CGSize = IslandMetrics.expandedSize
-    public private(set) var activities: Set<LiveActivityKind> = []
+    public private(set) var activities: Set<LiveActivityKind> {
+        get { shared.activities }
+        set { shared.activities = newValue }
+    }
     /// The event the island is announcing right now, if any.
-    public private(set) var alert: EventAlert?
+    public private(set) var alert: EventAlert? {
+        get { shared.alert }
+        set { shared.alert = newValue }
+    }
     /// The agent request (or finished turn) the island is announcing right now, if any. `AgentsController` decides.
-    public private(set) var agentBanner: AgentCard?
+    public private(set) var agentBanner: AgentCard? {
+        get { shared.agentBanner }
+        set { shared.agentBanner = newValue }
+    }
     /// How many other requests wait besides the one in the banner ("+2 more").
-    public private(set) var agentMoreCount = 0
+    public private(set) var agentMoreCount: Int {
+        get { shared.agentMoreCount }
+        set { shared.agentMoreCount = newValue }
+    }
     /// How many agent requests wait for the person: the Agents tab's badge. A banner that went away still counts here.
-    public private(set) var agentPendingCount = 0
+    public private(set) var agentPendingCount: Int {
+        get { shared.agentPendingCount }
+        set { shared.agentPendingCount = newValue }
+    }
     /// Space the expanded content leaves at the top so it clears the physical notch. Set by the panel controller.
     public var topInset: CGFloat = 0
     public let settings: SettingsStore
+    private let shared: IslandSharedState
 
-    public init(settings: SettingsStore) {
+    public convenience init(settings: SettingsStore) {
+        self.init(settings: settings, shared: IslandSharedState())
+    }
+
+    private init(settings: SettingsStore, shared: IslandSharedState) {
         self.settings = settings
+        self.shared = shared
+    }
+
+    /// The model for another display's island: its own open or closed state, pin, Max, focus mode and size, with everything else
+    /// (activities, banners, the tab, the settings) shared with this model, which the rest of the app talks to.
+    public func makeDisplayModel() -> IslandModel {
+        IslandModel(settings: settings, shared: shared)
     }
 
     /// Shows an event alert, replacing any that is showing.

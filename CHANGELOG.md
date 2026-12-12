@@ -10,6 +10,11 @@
   (top, middle or bottom; left, center or right) on a small 3×3 grid. *Preview* shows the cards for a few seconds on the desktop.
 - **Lyrics are opt-in.** *Lyrics* looks the song up on lrclib.net, so it sends the title, artist, album and length of the playing
   track; it is off until you switch it on. Event and task titles stay hidden on the lock screen unless you allow them.
+- **An island on every display.** With an external display connected, each display now has its own island at its top center,
+  and each works on its own: move the pointer there and it opens, and it closes on its own, with its own pin, Max and focus mode.
+  What it shows is the same everywhere (the playing track, the timer, banners and the tab that is open). Plug a display in and it
+  gets its island, unplug it and the island goes. *Settings → Island → Show on every display* (on by default) turns it off, and
+  then only the Mac's own display has one. The Mac's own display always keeps its island.
 
 ## 1.7.1
 

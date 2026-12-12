@@ -41,7 +41,7 @@ func tabView(for tab: IslandTab, services: IslandServices) -> some View {
     case .agents:
         AgentsTab(controller: services.agents)
     case .tools:
-        ToolsTab(controller: services.tools, nowPlaying: services.nowPlaying, trackpad: services.trackpad, appLock: services.appLock, settings: services.settings)
+        ToolsTab(controller: services.tools, nowPlaying: services.nowPlaying, trackpad: services.trackpad, appLock: services.appLock, widgets: services.widgets, settings: services.settings)
     }
 }
 

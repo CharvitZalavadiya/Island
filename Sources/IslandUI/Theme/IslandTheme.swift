@@ -45,6 +45,8 @@ enum IslandTheme {
     static let trackpadTaps = Color(hex: 0x38BDF8)
     /// The App lock tool (Tools tab).
     static let appLock = Color(hex: 0xA3E635)
+    /// The Widgets tool (Tools tab).
+    static let widgets = Color(hex: 0xFB7185)
     /// The Agents tab: a bright magenta, the one hue the other tabs and tools do not use.
     static let agents = Color(hex: 0xD946EF)
 

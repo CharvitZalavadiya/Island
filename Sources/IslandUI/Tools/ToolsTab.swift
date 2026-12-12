@@ -9,6 +9,7 @@ struct ToolsTab: View {
     let nowPlaying: NowPlayingController
     let trackpad: TrackpadController
     let appLock: AppLockController
+    let widgets: WidgetBoardController
     let settings: SettingsStore
     /// The tool the pointer is over, so its name can be shown (the tiles are too small to carry one).
     @State private var hovered: ToolHint?
@@ -82,6 +83,7 @@ struct ToolsTab: View {
         case .trackpadSlide: trackpad.isEnabled
         case .trackpadTaps: trackpad.isTapsEnabled
         case .appLock: appLock.isEnabled
+        case .widgets: widgets.isEnabled
         }
     }
 
@@ -109,6 +111,13 @@ struct ToolsTab: View {
                 isOn: Binding(get: { appLock.isEnabled }, set: { appLock.setEnabled($0) }), onClose: { popup = nil }
             ) {
                 AppLockSettings(controller: appLock)
+            }
+        case .widgets:
+            ToolPopup(
+                title: tool.title, symbol: tool.symbol, tint: tool.tint,
+                isOn: Binding(get: { widgets.isEnabled }, set: { widgets.setEnabled($0) }), onClose: { popup = nil }
+            ) {
+                WidgetsSettings(board: widgets)
             }
         }
     }
@@ -149,13 +158,14 @@ struct ToolsTab: View {
 /// The tools that open a popup of settings over the Tools tab, each with a tile of its own. To add one: add a case here, say what
 /// it is called, looks like and does in the properties, and build its settings inside a `ToolPopup` in `popupCard(for:)`.
 enum PopupTool: String, CaseIterable {
-    case trackpadSlide, trackpadTaps, appLock
+    case trackpadSlide, trackpadTaps, appLock, widgets
 
     var title: String {
         switch self {
         case .trackpadSlide: "Slide gestures"
         case .trackpadTaps: "Tap gestures"
         case .appLock: "App lock"
+        case .widgets: "Widgets"
         }
     }
 
@@ -164,6 +174,7 @@ enum PopupTool: String, CaseIterable {
         case .trackpadSlide: "rectangle.and.hand.point.up.left"
         case .trackpadTaps: "hand.tap"
         case .appLock: "lock.app.dashed"
+        case .widgets: "rectangle.stack"
         }
     }
 
@@ -173,6 +184,7 @@ enum PopupTool: String, CaseIterable {
         case .trackpadSlide: IslandTheme.trackpadSlide
         case .trackpadTaps: IslandTheme.trackpadTaps
         case .appLock: IslandTheme.appLock
+        case .widgets: IslandTheme.widgets
         }
     }
 
@@ -188,6 +200,9 @@ enum PopupTool: String, CaseIterable {
         case .appLock:
             isOn ? "On. The apps you chose ask for Touch ID or your password when you open them. Click to change it."
                 : "Off. Click to make chosen apps ask for Touch ID or a password when you open them."
+        case .widgets:
+            isOn ? "On. Cards (now playing with controls and lyrics, next event, timer, tasks) show over the lock screen. Click to change them."
+                : "Off. Click to show cards, like what is playing with controls and lyrics, over the Mac's lock screen."
         }
     }
 }

@@ -192,7 +192,7 @@ struct SettingsView: View {
 
 /// Reorders the tab rows while one is dragged over another: the dragged row takes the place of the row it is over, at once,
 /// so the rows slide as it moves. The order is saved with every move, so letting go anywhere leaves it where it was dropped.
-private struct TabDropDelegate: DropDelegate {
+struct TabDropDelegate: DropDelegate {
     let target: String
     @Binding var dragging: String?
     let order: [String]

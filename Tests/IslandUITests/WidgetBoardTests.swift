@@ -277,7 +277,19 @@ private func event(_ title: String, start: TimeInterval, length: TimeInterval = 
     for title in ["One", "Two", "Three", "Four"] { rig.tasks.add(title: title, due: nil) }
     #expect(rig.board.cards == [.tasks(.init(count: 4, titles: []))])
     rig.board.setShowsDetails(true)
-    #expect(rig.board.cards == [.tasks(.init(count: 4, titles: ["One", "Two", "Three"]))])
+    #expect(rig.board.cards == [.tasks(.init(count: 4, titles: ["One", "Two", "Three", "Four"]))])
+}
+
+@Test @MainActor func theTasksCardListsEveryTaskThatIsLeftAndNoneThatAreDone() {
+    let rig = Rig(cards: [.tasks])
+    rig.board.setShowsDetails(true)
+    for n in 1...12 { rig.tasks.add(title: "Task \(n)", due: nil) }
+    rig.lock()
+    guard case .tasks(let info)? = rig.board.cards.first else { Issue.record("no tasks card"); return }
+    #expect(info.count == 12 && info.titles == (1...12).map { "Task \($0)" })
+    if let done = rig.tasks.items.first(where: { $0.title == "Task 3" }) { rig.tasks.toggle(done) }
+    guard case .tasks(let after)? = rig.board.cards.first else { Issue.record("no tasks card"); return }
+    #expect(after.count == 11 && !after.titles.contains("Task 3") && after.titles.count == 11)
 }
 
 @Test @MainActor func theTimerCardShowsOnlyWhileTheTimerRunsOrIsPaused() {
@@ -467,6 +479,16 @@ private func event(_ title: String, start: TimeInterval, length: TimeInterval = 
     await eventually { (panel()?.frame.height ?? 0) > before + 20 }
     let grown = try #require(panel())
     #expect(grown.frame.height > before + 20 && grown.frame.minY == screen.frame.minY + 56, "grew from \(before) to \(grown.frame.height)")
+
+    // Every pending task is listed, and a very long list does not push the board off the screen.
+    let beforeTitles = try #require(panel()).frame.height
+    board.setShowsDetails(true)
+    for n in 1...80 { tasks.add(title: "Task \(n)", due: nil) }
+    await eventually { (panel()?.frame.height ?? 0) > beforeTitles + 100 && panel()?.frame.minY == screen.frame.minY + 56 }
+    let tall = try #require(panel()).frame
+    #expect(tall.height > beforeTitles + 100, "the titles are listed: \(beforeTitles) -> \(tall.height)")
+    #expect(screen.frame.contains(tall), "even 80 tasks fit on the screen: \(tall) in \(screen.frame)")
+    #expect(tall.height < screen.frame.height * 0.85)
 
     for place in WidgetPosition.allCases {
         board.setPosition(place)

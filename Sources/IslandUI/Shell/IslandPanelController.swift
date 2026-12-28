@@ -90,10 +90,32 @@ final class PanelContentView: NSView {
     override func rightMouseDown(with event: NSEvent) { onContextMenu?(event) }
 }
 
+/// What the voice banner's check step does with the keyboard when the voice phase changes (see
+/// `IslandPanelController.voiceKeyboardStep`).
+enum VoiceKeyboardStep: Equatable {
+    /// The check step began: the island takes the keyboard, so Return and Esc reach it and not the app in front.
+    case take
+    /// The session ended with nothing run (cancelled, cleared) or failed: the keyboard goes back to the app the person was in.
+    case giveBack
+}
+
+/// What the panel does with a key during the voice check step (see `IslandPanelController.voiceKeyAction`).
+enum VoiceKeyHandling: Equatable {
+    /// Return: run the command now.
+    case send
+    /// Esc: drop it; nothing has run.
+    case cancel
+    /// The check step's key, but not one to act on (a repeat, or Return too soon after the step began): it is taken, so it
+    /// reaches no other app, and nothing happens.
+    case swallow
+}
+
 /// What a click on the panel's own view does (see `IslandPanelController.clickAction`).
 enum IslandClick: Equatable {
     /// Puts the calendar alert away.
     case dismissAlert
+    /// Puts a voice notice away (`VoiceController.dismissNotice`).
+    case dismissNotice
     /// Tells the state machine (which opens a closed island).
     case open
     case nothing
@@ -124,6 +146,18 @@ public final class IslandPanelController: NSObject {
     private static let fileDragReach = CGSize(width: 170, height: 90)
     private var scrollAccumulator: CGFloat = 0
     private var scrollDidSwitch = false
+    /// The voice phase `modelDidChange` saw last, so it knows when the check step begins and ends.
+    private var voicePhaseSeen: VoicePhase?
+    /// The keyboard goes back to the person's app when the voice session ends with nothing run or failed: the island took it for
+    /// the check step (or the island closed during the session while it had the keyboard). Not when the island already had it
+    /// (the person was in it, or focus mode). Cleared whenever it is given back.
+    private var voiceHoldsKeyboard = false
+    /// When the current check step began, on the clock of key events (seconds since the Mac started): when the panel took the
+    /// keyboard for it, or found it already had it. nil outside the check step (and in the moment before it is set, when
+    /// Return is held back too).
+    private var voiceCheckStepStartedAt: TimeInterval?
+    /// Whether the voice banner holds a calendar alert's countdown (`AlertScheduler.holdDismiss(_:for: .voice)`).
+    private var voiceHoldsAlert = false
 
     init(model: IslandModel, services: IslandServices, displayID: UInt32? = nil, activation: AppActivating? = nil) {
         self.model = model
@@ -137,6 +171,8 @@ public final class IslandPanelController: NSObject {
         super.init()
         // Escape or a click outside the card ended focus mode: clearing the flag puts the island back as it was.
         focusStage.onExit = { [weak self] in self?.model.isFocusView = false }
+        // During the voice check step Esc cancels the spoken command, not focus mode, whichever key monitor sees it first.
+        focusStage.yieldsEscape = { [weak self] in self?.model.voice?.phase == .confirming }
 
         let hosting = NSHostingView(rootView: RootView(model: model, services: services))
         hosting.sizingOptions = []
@@ -150,8 +186,8 @@ public final class IslandPanelController: NSObject {
         // Before the island decides to open it checks whether Mission Control is on screen, because it must stay
         // closed there (the wings with the mascot and time may stay: they follow what is live, not the mode).
         // The pointer over the island holds an event banner's countdown (and an agent banner's); a click on the closed island's
-        // event banner dismisses it instead of opening the island. While an agent banner shows, clicks go to its buttons instead
-        // (see `shouldInterceptMouse`), so `onClick` is not reached.
+        // event banner dismisses it instead of opening the island. While an agent banner or the voice banner shows, clicks go to its
+        // buttons instead (see `shouldInterceptMouse`), so `onClick` is not reached.
         content.onPointerEntered = { [weak self] in self?.setPointerOverIsland(true) }
         content.onPointerExited = { [weak self] in
             guard let self else { return }
@@ -162,12 +198,17 @@ public final class IslandPanelController: NSObject {
         }
         content.onClick = { [weak self] in
             guard let self else { return }
-            // A click on an agent banner's background (handed on by the hosting view) stops here, before anything is asked.
-            guard Self.clickAction(mode: self.model.mode, hasAlert: self.model.alert != nil, hasAgentBanner: self.model.agentBanner != nil)
-                    != .nothing else { return }
+            // A click on an agent banner's or the voice banner's background (handed on by the hosting view) stops here, before
+            // anything is asked.
+            let bannerShows = Self.bannerOwnsPointer(self.model)
+            let notice = self.model.voice.flatMap { $0.isNotice ? $0.message : nil }
+            let action = Self.clickAction(mode: self.model.mode, hasAlert: self.model.alert != nil, hasAgentBanner: bannerShows,
+                                          hasNotice: notice != nil)
+            guard action != .nothing else { return }
             self.refreshSuspension()
-            switch Self.clickAction(mode: self.model.mode, hasAlert: self.model.alert != nil, hasAgentBanner: self.model.agentBanner != nil) {
+            switch action {
             case .dismissAlert: self.services.alerts.dismissNow()
+            case .dismissNotice: if let notice { self.services.voice.dismissNotice(notice) }
             case .open: self.send(.clicked)
             case .nothing: break
             }
@@ -299,9 +340,10 @@ public final class IslandPanelController: NSObject {
             refreshSuspension()
             services.alerts.holdDismiss(true)
             services.agents.holdBanner(true)
-            // An agent's banner owns the pointer while it shows: hovering it only holds its countdown (so the person can read
-            // and answer), it must not open the whole island over the question.
-            if Self.hoverMayOpen(hasAgentBanner: model.agentBanner != nil) { send(.pointerEntered) }
+            // An agent's banner (or the voice banner) owns the pointer while it shows: hovering it only holds its countdown (so
+            // the person can read and answer), it must not open the whole island over the question. `holdBanner` is about the
+            // agent banner only: the voice banner's check step is not held by the pointer.
+            if Self.hoverMayOpen(hasAgentBanner: Self.bannerOwnsPointer(model)) { send(.pointerEntered) }
         } else {
             services.alerts.holdDismiss(false)
             services.agents.holdBanner(false)
@@ -400,7 +442,16 @@ public final class IslandPanelController: NSObject {
         if model.mode != machine.mode {
             model.mode = machine.mode
             // Opening the island is a good moment to re-read whether the Mac is being kept awake.
-            if machine.mode == .expanded { services.keepAwake.refresh() } else { giveKeyboardBack() }
+            if machine.mode == .expanded {
+                services.keepAwake.refresh()
+            } else if Self.voiceDefersKeyboard(phase: model.voice?.phase) {
+                // Closing during a voice session: in the check step its Return and Esc must still reach the island, and once the
+                // command runs the app it opens takes the front itself. The keyboard goes back when the session ends with
+                // nothing run or failed (`syncVoiceKeyboard`), not now.
+                if panel.isKeyWindow { voiceHoldsKeyboard = true }
+            } else {
+                giveKeyboardBack()
+            }
         }
         updateSuspensionWatch()
     }
@@ -482,9 +533,10 @@ public final class IslandPanelController: NSObject {
         } else {
             switch model.mode {
             case .collapsed:
-                // An agent's banner goes before a calendar alert (the alert waits for it to go, see `AlertScheduler`).
-                if let card = model.agentBanner {
-                    frame = NotchGeometry.alertFrame(notch: notch, screenFrame: screen.frame, size: NotchGeometry.agentBannerSize(for: card))
+                // The order of `IslandBanner.shown`: a voice session's banner, an agent's, a calendar alert (it waits for both to go,
+                // see `AlertScheduler`), then a voice notice.
+                if let size = Self.bannerSize(for: model) {
+                    frame = NotchGeometry.alertFrame(notch: notch, screenFrame: screen.frame, size: size)
                 } else if model.alert != nil {
                     frame = NotchGeometry.alertFrame(notch: notch, screenFrame: screen.frame, size: NotchGeometry.alertSize)
                 } else {
@@ -501,14 +553,31 @@ public final class IslandPanelController: NSObject {
                 frame = NotchGeometry.expandedFrame(notch: notch, screenFrame: screen.frame, size: size)
             }
         }
-        content.interceptsMouse = Self.shouldInterceptMouse(mode: model.mode, isFocusView: model.isFocusView, hasAgentBanner: model.agentBanner != nil)
+        content.interceptsMouse = Self.shouldInterceptMouse(mode: model.mode, isFocusView: model.isFocusView, hasAgentBanner: Self.bannerOwnsPointer(model))
         if panel.frame != frame {
             setPanelFrame(frame)
         }
     }
 
+    /// Whether a banner that has buttons (an agent's, or a voice session's) is up and owns the pointer: it is passed as
+    /// `hasAgentBanner` to the three rules below, so they need no change for the voice banner. A voice notice does not own it: like
+    /// a calendar alert, hovering may open the island and a click puts it away.
+    static func bannerOwnsPointer(_ model: IslandModel) -> Bool {
+        model.agentBanner != nil || model.voiceSessionShows
+    }
+
+    /// The size of the voice or agent banner the closed island shows, if it shows one: chosen by `IslandBanner.shown`, the same
+    /// order RootView draws with, so the frame always fits the banner on screen. (A calendar alert is sized by the caller.)
+    static func bannerSize(for model: IslandModel) -> CGSize? {
+        switch IslandBanner.shown(in: model) {
+        case .voice(let card)?: NotchGeometry.voiceBannerSize(for: card)
+        case .agent(let card)?: NotchGeometry.agentBannerSize(for: card)
+        case .alert?, nil: nil
+        }
+    }
+
     /// Whether the closed island takes every click itself (so a click opens it, or dismisses a calendar alert) instead of letting
-    /// SwiftUI have it. Not while an agent's banner shows: its Allow, Deny, option and X buttons must get their clicks, and a
+    /// SwiftUI have it. Not while an agent's banner (or the voice banner) shows: its Allow, Deny, option and X buttons must get their clicks, and a
     /// click on the banner away from them does nothing (see `clickAction`).
     nonisolated static func shouldInterceptMouse(mode: IslandMode, isFocusView: Bool, hasAgentBanner: Bool) -> Bool {
         mode == .collapsed && !isFocusView && !hasAgentBanner
@@ -519,15 +588,16 @@ public final class IslandPanelController: NSObject {
 
     /// What a click that reaches the panel's own view (`PanelContentView.onClick`) does.
     ///
-    /// The closed island takes every click itself: one on a calendar alert dismisses it, any other opens the island. While an
-    /// agent's banner shows, the island does not take clicks (they go to the banner's buttons), but the hosting view hands a click
-    /// that no button took (one on the banner's background) on to the panel's view all the same: that click does nothing, so it
-    /// neither opens the island under the pointer nor dismisses anything. On the open island a click is passed on as before (the
-    /// state machine ignores it).
-    nonisolated static func clickAction(mode: IslandMode, hasAlert: Bool, hasAgentBanner: Bool) -> IslandClick {
+    /// The closed island takes every click itself: one on a calendar alert dismisses it, one on a voice notice (`hasNotice`, shown
+    /// only when nothing else is) dismisses that, any other opens the island. While an agent's banner shows, the island does not
+    /// take clicks (they go to the banner's buttons), but the hosting view hands a click that no button took (one on the banner's
+    /// background) on to the panel's view all the same: that click does nothing, so it neither opens the island under the pointer
+    /// nor dismisses anything. On the open island a click is passed on as before (the state machine ignores it).
+    nonisolated static func clickAction(mode: IslandMode, hasAlert: Bool, hasAgentBanner: Bool, hasNotice: Bool = false) -> IslandClick {
         guard mode == .collapsed else { return .open }
         if hasAgentBanner { return .nothing }
-        return hasAlert ? .dismissAlert : .open
+        if hasAlert { return .dismissAlert }
+        return hasNotice ? .dismissNotice : .open
     }
 
     /// Re-runs `modelDidChange` whenever the mode, the live activities, a banner or the settings change.
@@ -536,6 +606,7 @@ public final class IslandPanelController: NSObject {
             _ = model.activities
             _ = model.alert
             _ = model.agentBanner
+            _ = model.voice
             _ = model.mode
             _ = model.settings.settings
             _ = model.isPinned
@@ -559,6 +630,91 @@ public final class IslandPanelController: NSObject {
         // Max mode is only a bigger size: the island still closes by itself when the pointer leaves, unless it is pinned.
         if model.isPinned != machine.isPinned { apply(machine.setPinned(model.isPinned)) }
         updateFrame()
+        syncVoiceKeyboard()
+        syncAlertHold()
+    }
+
+    /// A calendar alert already on screen when the voice banner covers it keeps its countdown until the voice banner has gone,
+    /// so it is not dismissed unseen (it would never be announced again). Only on a change: releasing restarts the countdown.
+    /// A notice never covers an alert (the alert shows over it), so it holds nothing.
+    private func syncAlertHold() {
+        let voiceShows = model.voiceSessionShows
+        guard voiceShows != voiceHoldsAlert else { return }
+        voiceHoldsAlert = voiceShows
+        services.alerts.holdDismiss(voiceShows, for: .voice)
+    }
+
+    // MARK: The voice check step's keyboard
+
+    /// The voice banner's check step takes the keyboard when it begins, so Return (send now) and Esc (cancel) reach the island
+    /// alone and never the app in front. Listening never takes it: the person may be typing elsewhere. A click on the banner's
+    /// buttons takes nothing either (`clickedIsland`). The keyboard goes back only when the session ends with nothing run or
+    /// failed: once the command runs, the app it opens (or iTerm) takes the front itself, and bringing the old app back could hide
+    /// it. After done, the island keeps the keyboard only until that app comes forward; if it never does, it is given back when
+    /// the banner goes (`giveKeyboardBack` does nothing once another app is in front).
+    private func syncVoiceKeyboard() {
+        let phase = model.voice?.phase
+        let step = Self.voiceKeyboardStep(from: voicePhaseSeen, to: phase)
+        voicePhaseSeen = phase
+        if phase != .confirming { voiceCheckStepStartedAt = nil }
+        switch step {
+        case .take?:
+            // Return is held back for a moment from now (`voiceKeyAction`), whoever had the keyboard: keys typed for another app,
+            // or for a text box in the island, must not send what has not been read.
+            voiceCheckStepStartedAt = ProcessInfo.processInfo.systemUptime
+            // Already the island's (the person is in the open island, or focus mode): it stays so after the step.
+            guard !panel.isKeyWindow else { return }
+            takeKeyboard()
+            voiceHoldsKeyboard = true
+        case .giveBack?:
+            guard voiceHoldsKeyboard else { return }
+            voiceHoldsKeyboard = false
+            giveKeyboardBack()
+        case nil:
+            break
+        }
+    }
+
+    /// What a change of the voice phase does with the keyboard: take it when the check step begins; give it back when the session
+    /// ends with nothing run (cancelled, or the banner cleared) or failed; nothing otherwise (a tick of the countdown, listening,
+    /// working, done: the opened app takes the front itself).
+    nonisolated static func voiceKeyboardStep(from old: VoicePhase?, to new: VoicePhase?) -> VoiceKeyboardStep? {
+        if new == .confirming { return old == .confirming ? nil : .take }
+        guard old != new else { return nil }
+        return new == nil || new == .failed ? .giveBack : nil
+    }
+
+    /// Whether the island closing leaves the keyboard where it is during this voice phase (the check step, or a command that runs
+    /// or has run): `syncVoiceKeyboard` gives it back when the session ends with nothing run or failed.
+    nonisolated static func voiceDefersKeyboard(phase: VoicePhase?) -> Bool {
+        phase == .confirming || phase == .working || phase == .done
+    }
+
+    /// The modifier keys that make Return or Esc something else (Caps Lock and the keypad's own flag do not count).
+    nonisolated static let voiceKeyModifiers: NSEvent.ModifierFlags = [.shift, .control, .option, .command, .function]
+
+    /// What a key does while the voice banner shows. Only during the check step, only Return, the keypad's Enter and Esc, and
+    /// only with no modifier key held (nil: not the voice banner's key, it goes on as usual):
+    /// - Esc cancels at once; a repeat of it is swallowed.
+    /// - Return or Enter sends, except: a repeat (a key held down), or a press less than `AnswerGate.seconds` after the check step
+    ///   began (or before its start is known), is swallowed (taken, nothing happens): it may have been typed for another app, or
+    ///   for a text box in the island, before the person read the words. While a text box in the island is being typed into
+    ///   (`isTyping`), Return is the text box's (nil), and the person can click Send.
+    /// The send when the countdown ends is the controller's own and is not held back.
+    nonisolated static func voiceKeyAction(
+        phase: VoicePhase?, keyCode: UInt16, isRepeat: Bool, modifiers: NSEvent.ModifierFlags,
+        secondsSinceCheckStep: TimeInterval?, isTyping: Bool
+    ) -> VoiceKeyHandling? {
+        guard phase == .confirming, let action = VoiceKeys.action(forKeyCode: keyCode),
+              modifiers.intersection(voiceKeyModifiers).isEmpty else { return nil }
+        switch action {
+        case .cancel:
+            return isRepeat ? .swallow : .cancel
+        case .send:
+            if isTyping { return nil }
+            guard !isRepeat, let seconds = secondsSinceCheckStep, seconds >= AnswerGate.seconds else { return .swallow }
+            return .send
+        }
     }
 
     // MARK: Keyboard shortcuts
@@ -569,6 +725,8 @@ public final class IslandPanelController: NSObject {
     /// switches Max, P pins, and ⌘, opens Settings (see `IslandShortcuts`).
     private func startKeyboardMonitoring() {
         guard keyboardMonitors.isEmpty else { return }
+        // (Focus mode watches Escape with a monitor of its own; the order of the two does not matter, as it leaves Escape to the
+        // voice check step while that shows: `FocusStage.yieldsEscape`.)
         if let keys = NSEvent.addLocalMonitorForEvents(matching: .keyDown, handler: { [weak self] event in
             let consumed = MainActor.assumeIsolated { self?.handleShortcut(event) ?? false }
             return consumed ? nil : event
@@ -581,6 +739,23 @@ public final class IslandPanelController: NSObject {
 
     /// Returns whether the key was a shortcut and was acted on.
     private func handleShortcut(_ event: NSEvent) -> Bool {
+        // The voice check step first: Return sends and Esc cancels, and those keys stop here (the panel took the keyboard for the
+        // step, see `syncVoiceKeyboard`), held back as `voiceKeyAction` says. Any other key goes on as usual.
+        if event.window === panel, model.voice?.phase == .confirming {
+            // When the key went down, on the same clock as the step's start (never later than now).
+            let pressed = min(event.timestamp, ProcessInfo.processInfo.systemUptime)
+            if let handling = Self.voiceKeyAction(
+                phase: model.voice?.phase, keyCode: event.keyCode, isRepeat: event.isARepeat, modifiers: event.modifierFlags,
+                secondsSinceCheckStep: voiceCheckStepStartedAt.map { pressed - $0 },
+                isTyping: IslandKeyboard.isTyping(panel.firstResponder)) {
+                switch handling {
+                case .send: services.voice.send()
+                case .cancel: services.voice.cancel()
+                case .swallow: break
+                }
+                return true
+            }
+        }
         // Only keys meant for the island itself, and not while a dialog is up.
         guard event.window === panel, NSApp.modalWindow == nil else { return false }
         let handler = IslandShortcutHandler(model: model, openSettings: { [services] in services.showSettings() })
@@ -588,11 +763,25 @@ public final class IslandPanelController: NSObject {
     }
 
     /// A click on the island (open, or closed and about to open) is the person being "in" it: it takes the keyboard. A click on
-    /// a closed island's banner (a calendar alert, or an agent's Allow or Deny) does not: the person stays in their app.
+    /// a closed island's banner (a calendar alert, an agent's Allow or Deny, a voice banner's button, or a voice notice) does not:
+    /// the person stays in their app. (The voice check step has the keyboard already, from `syncVoiceKeyboard`, for its Return and
+    /// Esc.)
     private func clickedIsland(_ event: NSEvent) {
-        guard event.window === panel, !model.isFocusView,
-              model.mode == .expanded || (model.alert == nil && model.agentBanner == nil) else { return }
+        guard event.window === panel,
+              Self.clickTakesKeyboard(mode: model.mode, isFocusView: model.isFocusView, hasAlert: model.alert != nil,
+                                      hasAgentBanner: Self.bannerOwnsPointer(model), hasNotice: model.voice?.isNotice == true)
+        else { return }
         takeKeyboard()
+    }
+
+    /// Whether a click on the panel takes the keyboard: exactly when `clickAction` says `.open`, which is always on the open
+    /// island and, on the closed island, only when the click opens it. A click that dismisses a calendar alert or a voice notice,
+    /// or lands on a banner's buttons, leaves the island closed, so taking the keyboard then would leave it in an invisible
+    /// panel. Never in focus mode (the stage handles the keyboard there).
+    nonisolated static func clickTakesKeyboard(mode: IslandMode, isFocusView: Bool, hasAlert: Bool, hasAgentBanner: Bool,
+                                               hasNotice: Bool) -> Bool {
+        guard !isFocusView else { return false }
+        return clickAction(mode: mode, hasAlert: hasAlert, hasAgentBanner: hasAgentBanner, hasNotice: hasNotice) == .open
     }
 
     private func takeKeyboard() {

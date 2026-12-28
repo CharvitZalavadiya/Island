@@ -3,7 +3,8 @@
 <plist version="1.0">
 <dict>
     <!-- Only used when the app is signed with the hardened runtime (a Developer ID release that is notarized).
-         Without these, the hardened runtime would stop the camera, calendar and audio features from asking for access. -->
+         Without these, the hardened runtime would stop the camera, calendar and audio features from asking for access, and the
+         voice assistant from controlling iTerm (Apple events). -->
     <key>com.apple.security.device.camera</key>
     <true/>
     <key>com.apple.security.personal-information.calendars</key>

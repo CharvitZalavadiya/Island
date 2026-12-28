@@ -164,6 +164,8 @@ struct SettingsView: View {
                 }
             }
 
+            VoiceSettingsSection(settings: settings)
+
             UpdateSettingsSection(update: update, settings: settings)
 
             Section("General") {

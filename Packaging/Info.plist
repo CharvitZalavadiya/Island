@@ -48,5 +48,11 @@
     <string>App lock reads which website is open in your browser (Brave, Chrome, Safari, Edge, Arc and others) so a website you locked asks for Touch ID or your password. It reads only the address of the open tab, and only while that browser is in front.</string>
     <key>NSDesktopFolderUsageDescription</key>
     <string>Island watches your screenshot folder (the Desktop by default) so new screenshots appear on the shelf.</string>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>Island hears what you say after you double-tap Control. It listens only while you see it listening, on this Mac, and never keeps the sound.</string>
+    <key>NSSpeechRecognitionUsageDescription</key>
+    <string>Island turns what you say after a double-tap of Control into text, on this Mac only. Your voice is never sent anywhere or kept.</string>
+    <key>NSAppleEventsUsageDescription</key>
+    <string>Island opens a new iTerm window and starts Claude Code in it when you ask for something by voice, only after you have seen what it heard.</string>
 </dict>
 </plist>

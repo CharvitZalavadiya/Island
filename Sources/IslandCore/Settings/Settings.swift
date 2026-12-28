@@ -78,6 +78,10 @@ public struct Settings: Codable, Equatable {
     public var widgetLyrics = false
     /// Show what is private (event and task titles) on the lock screen too. Off from the start: only times and counts show.
     public var widgetShowDetails = false
+    /// Voice assistant (double-tap Control, then speak): off from the start, so nothing listens until the person turns it on.
+    public var voiceEnabled = false
+    /// The folder a spoken request starts its Claude session in (a path). Empty means none chosen yet.
+    public var voiceFolder = ""
     /// Which tasks the Tasks tab shows: "local" (Island's own list) or "todoist".
     public var tasksSource = "local"
     /// Island looks for a newer version on GitHub now and then (at most about once a day) and says so in Settings.
@@ -102,6 +106,7 @@ public struct Settings: Codable, Equatable {
         // The first two are saved under new names: the widgets were first off by default, and a file written then must not keep them off.
         case widgetsEnabled = "widgetBoardOn", widgetCardsOn = "widgetCardsChosen"
         case widgetCardOrder, widgetPosition, widgetLyrics, widgetShowDetails
+        case voiceEnabled, voiceFolder
     }
 
     /// Every key is optional, so a settings file written by an older Island (which had fewer keys) keeps the user's
@@ -159,6 +164,8 @@ public struct Settings: Codable, Equatable {
         widgetPosition = try values.decodeIfPresent(String.self, forKey: .widgetPosition) ?? widgetPosition
         widgetLyrics = try values.decodeIfPresent(Bool.self, forKey: .widgetLyrics) ?? widgetLyrics
         widgetShowDetails = try values.decodeIfPresent(Bool.self, forKey: .widgetShowDetails) ?? widgetShowDetails
+        voiceEnabled = try values.decodeIfPresent(Bool.self, forKey: .voiceEnabled) ?? voiceEnabled
+        voiceFolder = try values.decodeIfPresent(String.self, forKey: .voiceFolder) ?? voiceFolder
     }
 
     /// What sliding along `edge` does: the saved choice, or the default for that edge.

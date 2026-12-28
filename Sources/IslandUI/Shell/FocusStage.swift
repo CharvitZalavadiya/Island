@@ -141,6 +141,9 @@ final class FocusStage {
     var isListening: Bool { keyMonitor != nil || resignObserver != nil }
     /// The stage ended by itself (Escape, a click outside, leaving for another app): the owner must clear its focus-mode flag.
     var onExit: (() -> Void)?
+    /// Whether Escape belongs to something else right now (the voice check step, whose Esc cancels the spoken command): then the
+    /// stage leaves it alone, so it does not matter which key monitor sees Escape first.
+    var yieldsEscape: () -> Bool = { false }
 
     let backdrop: FocusBackdrop
     private let activation: AppActivating
@@ -210,11 +213,12 @@ final class FocusStage {
         panel = nil
     }
 
-    /// Escape ends it. Only a plain Escape in the island itself: not one meant for a dialog that is open, and not Escape with a
-    /// modifier key held. Returns whether it took the key; anything else goes on to whatever it was meant for.
+    /// Escape ends it. Only a plain Escape in the island itself: not one meant for a dialog that is open, not Escape with a
+    /// modifier key held, and not while something else owns Escape (`yieldsEscape`). Returns whether it took the key; anything
+    /// else goes on to whatever it was meant for.
     func handleKey(_ event: NSEvent) -> Bool {
         guard isShowing, event.keyCode == 53, event.modifierFlags.intersection(.deviceIndependentFlagsMask).isEmpty,
-            NSApp.modalWindow == nil, let panel, event.window === panel
+            NSApp.modalWindow == nil, let panel, event.window === panel, !yieldsEscape()
         else { return false }
         leave(restoreFocus: true)
         return true

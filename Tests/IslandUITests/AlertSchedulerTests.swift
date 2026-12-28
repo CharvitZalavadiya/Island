@@ -499,6 +499,40 @@ private func agentRequest() -> AgentCard {
     rig.scheduler.stop()
 }
 
+@Test @MainActor func anAlertCoveredByTheVoiceBannerKeepsItsCountdownUntilTheVoiceBannerHasGone() throws {
+    let rig = Rig()
+    rig.source.events = [rig.event("a", minutesAway: 7)]
+    rig.scheduler.start()
+    rig.timers.fire(try #require(rig.timers.active.first))
+    let countdown = try #require(rig.timers.active.first { $0.date == rig.at(10.0 / 60) })
+    /// A countdown that would put the alert away within the next ten seconds.
+    func dismissing() -> [FakeTimers.Entry] { rig.timers.active.filter { $0.date <= rig.clock.now.addingTimeInterval(10) } }
+
+    // The voice banner covers it: the countdown stops, however long the person speaks.
+    rig.scheduler.holdDismiss(true, for: .voice)
+    #expect(countdown.cancelled && dismissing().isEmpty)
+    rig.clock.advance(60)
+    #expect(rig.model.alert?.eventID == "a")
+
+    // The pointer coming and going over the island meanwhile does not start it again while the voice banner still covers it.
+    rig.scheduler.holdDismiss(true)
+    rig.scheduler.holdDismiss(false)
+    #expect(dismissing().isEmpty, "the pointer leaving restarted the countdown of an alert the voice banner covers")
+
+    // The voice banner goes while the pointer is on the island: still held, by the pointer.
+    rig.scheduler.holdDismiss(true)
+    rig.scheduler.holdDismiss(false, for: .voice)
+    #expect(dismissing().isEmpty)
+    // Nothing holds it any more: its ten seconds start again in full, and then it goes.
+    rig.scheduler.holdDismiss(false)
+    let restarted = try #require(rig.timers.active.first { $0.date == rig.clock.now.addingTimeInterval(10) }, "the countdown starts again")
+    #expect(rig.model.alert?.eventID == "a", "seen once the voice banner has gone")
+    rig.clock.advance(10)
+    rig.timers.fire(restarted)
+    #expect(rig.model.alert == nil)
+    rig.scheduler.stop()
+}
+
 @Test @MainActor func leavingAfterTheAlertWasAlreadyDismissedStartsNoCountdown() throws {
     let rig = Rig()
     rig.source.events = [rig.event("a", minutesAway: 7)]

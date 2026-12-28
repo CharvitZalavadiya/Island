@@ -153,6 +153,21 @@ private final class Rig {
     #expect(rig.stage.isShowing && rig.exits == 0)
 }
 
+@Test @MainActor func escapeIsLeftToTheVoiceCheckStepWhileItShows() {
+    // While the voice check step shows, its Esc cancels the spoken command; focus mode leaves Escape alone, so it does not matter
+    // which key monitor sees it first.
+    let rig = Rig()
+    var checking = true
+    rig.stage.yieldsEscape = { checking }
+    rig.stage.show(panel: rig.panel, over: screen)
+    #expect(!rig.stage.handleKey(rig.escape(in: rig.panel)), "Escape went to focus mode during the check step")
+    #expect(rig.stage.isShowing && rig.exits == 0)
+    // Once the check step has gone, Escape ends focus mode as before.
+    checking = false
+    #expect(rig.stage.handleKey(rig.escape(in: rig.panel)))
+    #expect(!rig.stage.isShowing && rig.exits == 1)
+}
+
 @Test @MainActor func otherKeysAreLeftForTheTabsToUse() {
     let rig = Rig()
     rig.stage.show(panel: rig.panel, over: screen)

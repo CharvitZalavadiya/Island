@@ -278,3 +278,22 @@ private func makeModel() -> IslandModel {
     #expect(model.selectedTab == .shelf)
 }
 
+
+@Test @MainActor func showVoiceThenDismissVoice() {
+    let model = makeModel()
+    #expect(model.voice == nil)
+    let listening = VoiceCard(phase: .listening, transcript: "", steps: [], secondsLeft: nil, message: nil)
+    model.showVoice(listening)
+    #expect(model.voice == listening)
+    // A newer card replaces the one on show: there is one voice banner at a time.
+    let confirming = VoiceCard(phase: .confirming, transcript: "open iTerm",
+                               steps: [VoiceStep(id: "heard", title: "Heard you", state: .done)], secondsLeft: 3, message: nil)
+    model.showVoice(confirming)
+    #expect(model.voice == confirming)
+    // It does not touch the agent banner or the calendar alert.
+    #expect(model.agentBanner == nil && model.alert == nil)
+    model.dismissVoice()
+    #expect(model.voice == nil)
+    model.dismissVoice()
+    #expect(model.voice == nil)
+}

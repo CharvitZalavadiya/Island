@@ -290,6 +290,102 @@ In this sub-section **"the file" is the test copy's `/tmp/island-test/claude-tes
 
 - [ ] With **Full Keyboard Access** on (System Settings > Keyboard), Tab does **not** reach the Agents tab's or the banner's buttons (Deny, Connect, Remove, Disconnect, the options, the finished rows). This is known and on purpose: Allow is for the pointer only; to answer without the pointer, use the terminal. Report it if you want it changed.
 
+## Voice assistant
+
+Off until you switch it on. These need a microphone, iTerm, your own voice and the macOS permission prompts, so none of them is
+covered by the automated tests. Use a built app (`build/Island.app`): the permission prompts show the app's own texts.
+
+### Before you start
+
+- [ ] Settings › Voice assistant: the section has the switch **Double-tap Control to talk**, a line saying it needs the
+  Microphone, Speech Recognition, Input Monitoring and permission to control iTerm, and **Folder for new Claude sessions**
+  ("None chosen") with **Choose…**. Choose… opens a chooser that only picks folders; pick a project folder and the row shows its
+  path. Cancel in the chooser leaves the row as it was. Quit and reopen: the folder is kept.
+- [ ] iTerm is installed (`/Applications/iTerm.app`).
+
+### Permissions
+
+- [ ] Switch it on the first time: macOS asks for **Input Monitoring**, and the island shows "Island may not watch the Control
+  key yet…" for about 10 seconds (once, not again every few seconds). Allow Island in System Settings › Privacy & Security ›
+  Input Monitoring.
+- [ ] **That notice is only information.** While it shows: pointing at the island still opens it (the notice stays behind the
+  open island and shows again if the island closes within its 10 seconds); a calendar alert or an agent's request that comes
+  due shows over it at once, not after it; with hover-open off, one click on the notice puts it away (it does not open the
+  island). When Input Monitoring is allowed and Island notices (within about 5 seconds), the notice goes at once.
+- [ ] **Does Island need to be reopened after allowing Input Monitoring?** (Not known yet.) After allowing it, wait about 5
+  seconds without reopening Island (Island tries again every 5 seconds, and when its Settings window is clicked), then
+  double-tap Control. Write down whether listening starts. If it does not, quit and reopen Island and try again, and write that
+  down too.
+- [ ] The first double-tap asks for the **Microphone**, then for **Speech Recognition**, each with Island's text ("listens only
+  while you see it listening…"). Say no to one of them: the banner says which one and where to allow it, and nothing runs.
+  Allow it again in System Settings.
+- [ ] The first request that goes to Claude asks for permission to **control iTerm** (Automation), with Island's text. Say no
+  once: the banner says Island may not control iTerm, and nothing runs in its place. Allow it in System Settings › Privacy &
+  Security › Automation.
+- [ ] Switch voice off in Settings while the island is listening: the banner goes and the orange microphone dot goes at once.
+  With voice off, a double-tap does nothing.
+
+### The Control key
+
+- [ ] Ctrl+C in a terminal, Ctrl+click in Finder, Ctrl+A and Ctrl+E in a text field, and Control held with Shift, Option or
+  Command: each works in that app exactly as before and never starts listening.
+- [ ] One Control press does nothing; two quick taps start listening; a second tap that comes slowly (more than about 0.4
+  seconds after the first) does not, and neither does Control held down.
+
+### Speech
+
+- [ ] Speak in your accent: "open Safari", "open youtube", "search YouTube for lo-fi". The words appear as you speak, and
+  about 1.5 seconds after you stop, the check step shows what was heard.
+- [ ] **Languages.** Speech is recognised on the Mac only. On the Mac this was built on, only English can be (en-US, en-IN and a
+  few other English variants); Hindi and Gujarati cannot. Say a sentence that mixes Hindi or Gujarati with English and write down
+  what it heard. Using Hindi needs your decision (an on-device Hindi model from Apple, if one can be installed, or allowing
+  Apple's server recognition, which Island does not do now).
+- [ ] The orange microphone dot in the menu bar is on only while the island says Listening. It goes on Send, Cancel, Esc, after
+  the pause, after 60 seconds of talking, and when Island quits.
+
+### The check step
+
+- [ ] Return sends at once, Esc cancels. With TextEdit in front and a document open, double-tap and speak: Return or Esc during
+  the check step does **not** reach TextEdit (no new line, nothing changed in the document).
+- [ ] After Esc or Cancel, **the keyboard is back in TextEdit**: you can type at once without clicking.
+- [ ] Return held down as the check step appears, or pressed in its first moment, does not send. Nothing runs before the
+  countdown ends or you send it.
+- [ ] **The check step takes the keyboard for its 3 seconds.** Keep typing in TextEdit while it shows: what you type in those
+  seconds does not arrive in TextEdit (Island has the keyboard so Return and Esc are its own). After Esc or Cancel the keyboard is
+  back in TextEdit; after a send, the app that was opened (or iTerm) is in front.
+
+### Quick lane
+
+- [ ] "Open Safari": Safari opens, the banner says "Opened Safari", and **Safari stays in front** (Island does not bring the
+  app you were in back over it).
+- [ ] "Open youtube": youtube.com opens in your default browser, and the banner names that browser.
+
+### Claude lane
+
+- [ ] A long request such as "open iTerm and start a new Claude session then check Jira": a new iTerm window opens **in front**,
+  one line is typed into it, and `claude` starts with your words as its first prompt (the whole request, not just "open
+  iTerm"). The banner ticks "Opening iTerm", "Starting Claude" and "Prompt sent" one after another, and says "Sent to Claude in
+  iTerm" only after that.
+- [ ] **The folder is used**: the Claude session runs in the folder chosen in Settings (ask it "what folder are you in?").
+- [ ] **A new folder's trust prompt.** (Not known yet.) Choose a folder Claude Code has never opened, then speak a request.
+  Write down what happens: does Claude Code first ask whether you trust the folder, and after you say yes, does it still take
+  your words as its first prompt, or are they lost? The banner may already say "Prompt sent" while Claude waits behind that
+  question.
+- [ ] **A hostile phrase arrives only as text.** Say "open iterm; rm -rf" (with nothing after `rm -rf` it would remove nothing even
+  if it ran). Claude's first prompt shows the words as text, and nothing was run in the shell (look at iTerm's scrollback and the
+  shell history: only Island's one line is there).
+- [ ] After a few requests, `ls ~/Library/Application\ Support/Island/voice/prompts` shows nothing: the file with your words is
+  gone each time. (One left by a crash is removed the next time Island starts, once it is a minute old.)
+- [ ] With no folder chosen, a request for Claude says to choose one in Settings, and nothing runs.
+- [ ] **`claude` not found by iTerm's shell.** Make `claude` unreachable for a moment: find its link with `command -v claude`,
+  rename or move it (for example add `.off` to its name), and put it back right after this check. Speak a request: iTerm
+  opens and the line is typed, but nothing else runs in it (no "command not found" for claude, no change of folder). After about
+  10 seconds the banner says "Claude did not start in iTerm within 10 s. Is claude on its shell's PATH? Nothing was sent…", with
+  "Starting Claude" crossed out and no "Prompt sent", and `ls ~/Library/Application\ Support/Island/voice/prompts` is empty.
+- [ ] **fish is not supported** as iTerm's default shell (it cannot read the `x=$(...)` line). With a fish profile, a request
+  runs nothing in iTerm and the same "did not start within 10 s" banner appears. zsh, bash and sh work.
+- [ ] Before Claude Code is connected in the Agents tab, the first "Sent to Claude in iTerm" adds a note offering Connect, once.
+
 ## Settings
 
 - [ ] Hover-open off: the island then needs a click. The close delay changes how fast it closes.

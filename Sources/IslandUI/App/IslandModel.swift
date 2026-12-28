@@ -128,6 +128,13 @@ public final class IslandModel {
         get { shared.agentBanner }
         set { shared.agentBanner = newValue }
     }
+    /// The spoken command the island is showing right now (listening, the check step, the steps running, the result), if any.
+    /// `VoiceController` decides. It is a banner like the agent's: it owns the pointer and a calendar alert waits for it, except
+    /// a notice (`VoiceCard.isNotice`), which is information only (see `voiceSessionShows`).
+    public private(set) var voice: VoiceCard?
+    /// The voice banner is up for a session (listening, checking, running, or its result), not for a notice: only then does it
+    /// own the pointer and make a calendar alert wait.
+    public var voiceSessionShows: Bool { voice.map { !$0.isNotice } ?? false }
     /// How many other requests wait besides the one in the banner ("+2 more").
     public private(set) var agentMoreCount: Int {
         get { shared.agentMoreCount }
@@ -176,6 +183,15 @@ public final class IslandModel {
     public func dismissAgentBanner() {
         agentBanner = nil
         agentMoreCount = 0
+    }
+
+    /// Shows the voice banner with this card (replacing the one on show: there is one at a time).
+    public func showVoice(_ card: VoiceCard) {
+        voice = card
+    }
+
+    public func dismissVoice() {
+        voice = nil
     }
 
     public func setAgentPendingCount(_ n: Int) {

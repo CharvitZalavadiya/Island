@@ -238,3 +238,32 @@ private func agentCard(_ kind: AgentCardKind, options: [String] = [], answerable
     let card = NotchGeometry.focusFrame(screenFrame: screen, topInset: 5000)
     #expect(card.height >= screen.height / 2 - 25)
 }
+
+// MARK: The voice banner
+
+private func voiceCard(_ phase: VoicePhase, steps: Int = 0) -> VoiceCard {
+    VoiceCard(phase: phase, transcript: "open iTerm",
+              steps: (0..<steps).map { VoiceStep(id: "s\($0)", title: "Step \($0)", state: .done) },
+              secondsLeft: nil, message: nil)
+}
+
+@Test func voiceBannerSizesGrowWithStepsAndStayCapped() {
+    // Listening is as small as a calendar alert; the check step needs room for the words and two buttons.
+    #expect(NotchGeometry.voiceBannerSize(for: voiceCard(.listening)) == CGSize(width: 380, height: 104))
+    #expect(NotchGeometry.voiceBannerSize(for: voiceCard(.listening, steps: 5)) == CGSize(width: 380, height: 104), "listening has no steps to show")
+    #expect(NotchGeometry.voiceBannerSize(for: voiceCard(.confirming)) == CGSize(width: 440, height: 150))
+    #expect(NotchGeometry.voiceBannerSize(for: voiceCard(.confirming, steps: 4)) == CGSize(width: 440, height: 150))
+    // Working, done and failed: 104 plus 22 for every step beyond the first, never more than 240.
+    for phase in [VoicePhase.working, .done, .failed] {
+        #expect(NotchGeometry.voiceBannerSize(for: voiceCard(phase, steps: 0)) == CGSize(width: 440, height: 104), "\(phase), no steps")
+        #expect(NotchGeometry.voiceBannerSize(for: voiceCard(phase, steps: 1)) == CGSize(width: 440, height: 104), "\(phase), one step")
+        #expect(NotchGeometry.voiceBannerSize(for: voiceCard(phase, steps: 2)) == CGSize(width: 440, height: 126), "\(phase), two steps")
+        #expect(NotchGeometry.voiceBannerSize(for: voiceCard(phase, steps: 4)) == CGSize(width: 440, height: 170), "\(phase), four steps")
+        #expect(NotchGeometry.voiceBannerSize(for: voiceCard(phase, steps: 7)) == CGSize(width: 440, height: 236), "\(phase), seven steps")
+        #expect(NotchGeometry.voiceBannerSize(for: voiceCard(phase, steps: 8)) == CGSize(width: 440, height: 240), "\(phase), capped")
+        #expect(NotchGeometry.voiceBannerSize(for: voiceCard(phase, steps: 50)) == CGSize(width: 440, height: 240), "\(phase), far past the cap")
+    }
+    // Placed like an alert: centred on the notch, flush with the top, on screen.
+    let frame = NotchGeometry.alertFrame(notch: builtInNotch(), screenFrame: screen, size: NotchGeometry.voiceBannerSize(for: voiceCard(.working, steps: 3)))
+    #expect(frame.midX == builtInNotch().midX && frame.maxY == screen.maxY && screen.contains(frame))
+}

@@ -94,6 +94,19 @@ public enum NotchGeometry {
         return agentBannerSize(for: card.kind)
     }
 
+    /// The island while it shows the voice banner (placed like an alert, with `alertFrame`). Listening is as small as a calendar
+    /// alert; the check step has room for the words and a row of buttons; working, done and failed show a list of steps: 104
+    /// points, plus 22 for every step beyond the first, never taller than 240 (a long list is cut, not allowed to grow).
+    public static func voiceBannerSize(for card: VoiceCard) -> CGSize {
+        switch card.phase {
+        case .listening: return CGSize(width: 380, height: 104)
+        case .confirming: return CGSize(width: 440, height: 150)
+        case .working, .done, .failed:
+            let extra = CGFloat(max(card.steps.count - 1, 0)) * 22
+            return CGSize(width: 440, height: min(104 + extra, 240))
+        }
+    }
+
     private static func fallbackPill(in screenFrame: CGRect) -> CGRect {
         CGRect(
             x: screenFrame.midX - fallbackPillSize.width / 2,

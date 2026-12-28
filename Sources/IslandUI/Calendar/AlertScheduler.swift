@@ -33,7 +33,15 @@ final class AlertScheduler {
     private let schedule: Schedule
     private let wakeNotifications: NotificationCenter
 
+    /// What holds a shown alert's countdown: the pointer over the island, or the voice banner covering the alert.
+    enum DismissHold: Hashable {
+        case pointer
+        case voice
+    }
+
     private var alerted: Set<String> = []
+    /// Whatever holds the countdown now; it runs again (in full) only once nothing does.
+    private var dismissHolds: Set<DismissHold> = []
     private var cancelPlan: (() -> Void)?
     private var cancelDismiss: (() -> Void)?
     private var changesTask: Task<Void, Never>?
@@ -110,13 +118,16 @@ final class AlertScheduler {
 
     // MARK: The banner
 
-    /// The pointer is over the banner (or the island): the countdown waits until it leaves.
-    func holdDismiss(_ hold: Bool) {
+    /// The pointer is over the banner (or the island), or the voice banner covers it: the countdown waits until nothing holds it
+    /// any more, then starts again in full. So the pointer leaving never lets an alert that the voice banner still covers be
+    /// dismissed unseen (it is never announced again), nor the voice banner going while the pointer is still on the alert.
+    func holdDismiss(_ hold: Bool, for reason: DismissHold = .pointer) {
+        if hold { dismissHolds.insert(reason) } else { dismissHolds.remove(reason) }
         guard model.alert != nil else { return }
         if hold {
             cancelDismiss?()
             cancelDismiss = nil
-        } else {
+        } else if dismissHolds.isEmpty {
             startCountdown()
         }
     }

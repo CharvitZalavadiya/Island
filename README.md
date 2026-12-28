@@ -45,6 +45,7 @@ gear menu says when an update is waiting. Versions before 1.1.0 cannot update th
   or unpins, and **⌘,** opens Settings. The letters only count while you are not typing into a text box or a web page, and the
   keyboard goes back to the app you were in when the island closes.
 - While it is closed, small **wings** beside the notch show what is live: the timer, keep-awake, music playing, a Focus mode.
+- **Voice** (off until you switch it on in Settings): double-tap Control and say what you want. "Open Safari", "open youtube" or "search YouTube for lo-fi" happen at once; anything else starts Claude Code with your words in a new iTerm window, in the folder you chose. You see what it heard before anything runs, and speech is recognised on the Mac only (English, or your Mac's language if it can be recognised on the Mac). iTerm's shell must be zsh, bash or sh (fish is not supported), and `claude` must be on its PATH.
 
 ## What is in it
 
@@ -71,7 +72,8 @@ Island asks only when you use a feature, and explains why:
 
 - **Camera** (Camera tab, only while it is showing) · **Calendars** (Calendar tab, read only) ·
   **Audio capture** (per-app volume, only for an app you turn down) · **Accessibility** (the keyboard lock) ·
-  **Focus status** (the Focus indicator) · **Desktop folder** (new screenshots on the shelf).
+  **Focus status** (the Focus indicator) · **Desktop folder** (new screenshots on the shelf) ·
+  **Microphone**, **Speech Recognition**, **Input Monitoring** and control of **iTerm** (the voice assistant, once you switch it on).
 - **Keep awake with the lid closed** needs an administrator password once, to allow one `pmset` command. It is set up
   from Settings and can be removed there.
 - Tokens you paste in (GitHub, Todoist) and the Microsoft sign-in are kept **on your Mac**, in Island's own folder

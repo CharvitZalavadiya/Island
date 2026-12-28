@@ -37,6 +37,13 @@ public final class IslandServices {
     let widgets: WidgetBoardController
     private let widgetPresenter: WidgetWindowPresenter
     let agents: AgentsController
+    /// The voice assistant (double-tap Control), its banner drawn by `RootView` and its keys handled by `IslandPanelController`.
+    /// It opens the microphone only after a double-tap with voice switched on in Settings (see `makeVoice`).
+    let voice: VoiceController
+    /// Watches the Control key for `voice`, only while voice is on in Settings (started in `start`, stopped in `willTerminate`).
+    let voiceTrigger: VoiceTrigger
+    /// Where `voice` writes its prompt files; old ones are swept at launch.
+    private let voicePrompts: URL
     let mediaMonitor: MediaActivityMonitor
     let cameraSession: AVCaptureSession
     let cameraPreview: PreviewView
@@ -88,8 +95,10 @@ public final class IslandServices {
 
         calendarSource = EventKitSource()
         calendar = CalendarController(source: calendarSource)
-        // A calendar alert waits while an agent's banner is up (the agent waits for an answer; its banner goes first).
-        let alertScheduler = AlertScheduler(source: calendarSource, model: model, isAgentBannerShowing: { model.agentBanner != nil })
+        // A calendar alert waits while an agent's banner or a voice session's banner is up (the agent waits for an answer, and the
+        // voice banner has buttons and a countdown; theirs go first). A voice notice does not make it wait: it shows over it.
+        let alertScheduler = AlertScheduler(
+            source: calendarSource, model: model, isAgentBannerShowing: IslandServices.alertWaits(for: model))
         alerts = alertScheduler
         lockSounds = LockSoundController(settings: model.settings)
         ambient = AmbientPlayer(settings: model.settings)
@@ -112,13 +121,22 @@ public final class IslandServices {
         // only written when the person presses Connect; a test copy gets a settings file of its own instead of the real one.
         let socketURL = supportDirectory.appendingPathComponent("agents", isDirectory: true).appendingPathComponent("s", isDirectory: false)
         let executable = Bundle.main.executableURL ?? URL(fileURLWithPath: CommandLine.arguments[0])
-        agents = AgentsController(
+        let agentsController = AgentsController(
             model: model, server: AgentSocketServer(socketURL: socketURL),
             settingsFile: ClaudeSettingsLocation.settingsURL(
                 environment: ProcessInfo.processInfo.environment, supportDirectory: supportDirectory, isTestCopy: isTestCopy),
             helperPath: AgentHelperLocator.helperPath(executableDirectory: executable.deletingLastPathComponent()),
             socketPath: socketURL.path, apps: SystemAgentAppSwitcher(),
             playAttentionSound: { NSSound(named: "Ping")?.play() })
+        agents = agentsController
+        let voiceController = IslandServices.makeVoice(
+            model: model, supportDirectory: supportDirectory, agents: agentsController,
+            listener: SystemSpeechListener(), opener: SystemAppOpener(), iterm: SystemITermLauncher())
+        voice = voiceController
+        voicePrompts = IslandServices.voicePromptDirectory(in: supportDirectory)
+        // Making the monitor installs nothing; it is started from `start()`, and only while voice is on.
+        voiceTrigger = VoiceTrigger(settings: model.settings, voice: voiceController,
+                                    makeSource: { ControlKeyMonitor(onDoubleTap: $0) })
         teams = TeamsController(
             sessions: FileTokenStore(directory: secrets, service: "teams"), config: FileTokenStore(directory: secrets, service: "teams-app"))
         browser = BrowserController(
@@ -157,6 +175,34 @@ public final class IslandServices {
         _ = await github.openPullRequest(link: link)
     }
 
+    /// The voice assistant over these ports, made but not started: the ports' initialisers only store what they need, and the
+    /// controller touches the microphone, apps or iTerm only after a double-tap with voice switched on in Settings. Prompt
+    /// files for Claude go in a folder of their own inside Island's data folder (`ClaudeLaunchPlan` keeps it private).
+    static func makeVoice(
+        model: IslandModel, supportDirectory: URL, agents: AgentsController,
+        listener: SpeechListening, opener: AppOpening, iterm: ITermLaunching
+    ) -> VoiceController {
+        VoiceController(model: model, listener: listener, opener: opener, iterm: iterm,
+                        promptDirectory: voicePromptDirectory(in: supportDirectory),
+                        agentsConnected: voiceAgentsConnected(agents))
+    }
+
+    /// What makes a calendar alert wait before it shows: an agent's banner, or the voice banner of a session (not a notice).
+    static func alertWaits(for model: IslandModel) -> () -> Bool {
+        { [weak model] in model.map { $0.agentBanner != nil || $0.voiceSessionShows } ?? false }
+    }
+
+    /// Where the voice assistant writes the prompt file a new Claude session reads (and removes).
+    nonisolated static func voicePromptDirectory(in supportDirectory: URL) -> URL {
+        supportDirectory.appendingPathComponent("voice", isDirectory: true).appendingPathComponent("prompts", isDirectory: true)
+    }
+
+    /// Whether Claude Code is connected to Island: the Agents tab's own state (`AgentsController.connection`, which its Connect
+    /// button shows), read each time it is asked, so a Connect made since launch counts.
+    static func voiceAgentsConnected(_ agents: AgentsController) -> () -> Bool {
+        { [weak agents] in agents?.connection == .connected }
+    }
+
     func showSettings() {
         settingsWindow.show()
     }
@@ -173,6 +219,9 @@ public final class IslandServices {
         appLock.start()
         widgets.start()
         agents.start()
+        // Spoken words left in a prompt file by a crash or a forced quit go before anything new is written there.
+        VoicePromptSweep.removeStale(in: voicePrompts)
+        voiceTrigger.start()
         update.startAutomaticChecks()
         startScreenshotWatcher()
     }
@@ -197,6 +246,8 @@ public final class IslandServices {
         widgets.shutdown()    // and no card is left over the lock screen
         widgetPresenter.shutdown()
         agents.shutdown()     // and every waiting Claude Code hook falls back to its own prompt
+        voiceTrigger.shutdown()   // and the Control key is no longer watched
+        voice.shutdown()      // and the microphone is off, with no prompt file left behind
         keepAwake.willTerminate()
     }
 }

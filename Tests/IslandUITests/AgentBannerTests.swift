@@ -771,6 +771,7 @@ private func scrollViews(in view: NSView) -> [NSScrollView] {
         content.onClick = {
             switch IslandPanelController.clickAction(mode: .collapsed, hasAlert: true, hasAgentBanner: agentBanner) {
             case .dismissAlert: islandClicks.taps.append("dismiss alert")
+            case .dismissNotice: islandClicks.taps.append("dismiss notice")
             case .open: islandClicks.taps.append("open island")
             case .nothing: break
             }

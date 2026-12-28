@@ -45,6 +45,34 @@ func tabView(for tab: IslandTab, services: IslandServices) -> some View {
     }
 }
 
+/// The one banner the island shows at a time, and which goes first when more than one is set: the voice banner (the person has
+/// just spoken, and the check step counts down), then an agent's banner, then a calendar alert. The closed island, the open island
+/// and the focus card all choose with this, and the panel sizes the closed island in the same order
+/// (`IslandPanelController.bannerSize(for:)`), so nothing ever covers the voice banner.
+enum IslandBanner: Equatable {
+    case voice(VoiceCard)
+    case agent(AgentCard)
+    case alert(EventAlert)
+
+    /// The one banner the island shows: a voice session's, then an agent's, then a calendar alert, then a voice notice (only
+    /// information, so anything else comes first). `IslandPanelController` sizes the closed island by the same order.
+    @MainActor
+    static func shown(in model: IslandModel) -> IslandBanner? {
+        if let card = model.voice, !card.isNotice { return .voice(card) }
+        if let card = model.agentBanner { return .agent(card) }
+        if let alert = model.alert { return .alert(alert) }
+        if let card = model.voice { return .voice(card) }
+        return nil
+    }
+
+    /// What of `shown` sits over the open island (or the focus card): all but a voice notice, which stays behind the open island
+    /// rather than cover its top (it shows again if the island closes before it has gone).
+    static func overOpenIsland(_ shown: IslandBanner?) -> IslandBanner? {
+        if case .voice(let card)? = shown, card.isNotice { return nil }
+        return shown
+    }
+}
+
 struct RootView: View {
     @Bindable var model: IslandModel
     let services: IslandServices
@@ -84,33 +112,45 @@ struct RootView: View {
         AgentBanner.wired(card: card, more: model.agentMoreCount, gate: agentGate, agents: services.agents, model: model)
     }
 
-    /// A banner that arrives while the island is open sits over the top of it. An agent's goes first (a calendar alert waits
-    /// for it, see `AlertScheduler`), and a click on it away from its buttons does nothing; clicking a calendar alert dismisses it.
+    /// The voice banner, wired to the voice controller.
+    private func voiceBanner(_ card: VoiceCard) -> VoiceBanner {
+        VoiceBanner.wired(card: card, voice: services.voice)
+    }
+
+    /// A banner that arrives while the island is open (or the focus card shows) sits over the top of it, in the order of
+    /// `IslandBanner`: the voice banner, then an agent's (a calendar alert waits for both, see `AlertScheduler`); a voice notice
+    /// stays behind (`IslandBanner.overOpenIsland`). A click on either away from its buttons does nothing; clicking a calendar
+    /// alert dismisses it.
     @ViewBuilder
     private func openAlert(topPadding: CGFloat) -> some View {
-        if let card = model.agentBanner {
-            agentBanner(card).inOpenIsland(topPadding: topPadding)
-        } else if let banner = model.alert {
-            AlertBanner(alert: banner, onJoin: { join($0) })
-                .padding(.horizontal, 14)
-                .padding(.vertical, 10)
-                .frame(width: 340)
-                .background(RoundedRectangle(cornerRadius: 16).fill(Color(white: 0.13)))
-                .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(.white.opacity(0.12), lineWidth: 1))
-                .shadow(color: .black.opacity(0.5), radius: 8, y: 3)
-                .padding(.top, topPadding)
-                .contentShape(Rectangle())
-                .onTapGesture { services.alerts.dismissNow() }
+        if let shown = IslandBanner.overOpenIsland(IslandBanner.shown(in: model)) {
+            switch shown {
+            case .voice(let card):
+                voiceBanner(card).inOpenIsland(topPadding: topPadding)
+            case .agent(let card):
+                agentBanner(card).inOpenIsland(topPadding: topPadding)
+            case .alert(let banner):
+                AlertBanner(alert: banner, onJoin: { join($0) })
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                    .frame(width: 340)
+                    .background(RoundedRectangle(cornerRadius: 16).fill(Color(white: 0.13)))
+                    .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(.white.opacity(0.12), lineWidth: 1))
+                    .shadow(color: .black.opacity(0.5), radius: 8, y: 3)
+                    .padding(.top, topPadding)
+                    .contentShape(Rectangle())
+                    .onTapGesture { services.alerts.dismissNow() }
+            }
         }
     }
 
     @ViewBuilder
     private var islandBody: some View {
         let expanded = model.mode == .expanded
-        // While an agent asks, or an event is announced, the closed island is a small banner, shaped like the open one.
-        let agentCard = model.agentBanner
-        let banner = model.alert
-        let radii = (expanded || agentCard != nil || banner != nil) ? NotchShape.expanded : NotchShape.collapsed
+        // While the person speaks, an agent asks or an event is announced, the closed island is a small banner, shaped like the
+        // open one.
+        let shown = IslandBanner.shown(in: model)
+        let radii = (expanded || shown != nil) ? NotchShape.expanded : NotchShape.collapsed
         ZStack(alignment: .top) {
             NotchShape(topRadius: radii.top, bottomRadius: radii.bottom)
                 .fill(Color.black)
@@ -128,16 +168,23 @@ struct RootView: View {
                 // jerky; closing never had the problem because the small wings are cheap to lay out.
                 .frame(width: model.contentSize.width, height: model.contentSize.height, alignment: .top)
                 .transition(.opacity)
-            } else if let agentCard {
-                // The panel lets clicks through to its buttons while it shows (see `IslandPanelController.shouldInterceptMouse`);
-                // hovering is still the panel's.
-                agentBanner(agentCard).inClosedIsland(topInset: model.topInset)
-            } else if let banner {
-                // Clicks and hovering are handled by the panel (it catches the pointer while the island is closed).
-                AlertBanner(alert: banner, onJoin: { join($0) })
-                    .padding(.top, model.topInset + 4)
-                    .padding(.horizontal, 20 + radii.top)
-                    .padding(.bottom, 8)
+            } else if let shown {
+                switch shown {
+                case .voice(let card):
+                    // Like an agent's banner: the panel lets clicks through to its buttons, hovering is still the panel's. A notice
+                    // has no buttons: the panel takes its clicks, as for a calendar alert (`IslandPanelController.clickAction`).
+                    voiceBanner(card).inClosedIsland(topInset: model.topInset)
+                case .agent(let card):
+                    // The panel lets clicks through to its buttons while it shows (see `IslandPanelController.shouldInterceptMouse`);
+                    // hovering is still the panel's.
+                    agentBanner(card).inClosedIsland(topInset: model.topInset)
+                case .alert(let banner):
+                    // Clicks and hovering are handled by the panel (it catches the pointer while the island is closed).
+                    AlertBanner(alert: banner, onJoin: { join($0) })
+                        .padding(.top, model.topInset + 4)
+                        .padding(.horizontal, 20 + radii.top)
+                        .padding(.bottom, 8)
+                }
             } else {
                 WingsView(activities: model.activities, services: services)
                     .padding(.horizontal, radii.top)

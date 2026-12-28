@@ -86,3 +86,39 @@ private let version1File = """
     #expect(settings.hiddenTabs == ["teams", "camera"])
 }
 
+@Test func voiceIsOffAndHasNoFolderInAnOldSettingsFile() throws {
+    let (settings, url) = try loadSettings(fromJSON: version1File)
+    #expect(settings.voiceEnabled == false)
+    #expect(settings.voiceFolder == "")
+    // The older keys survived, and the file was not treated as corrupt.
+    #expect(settings.focusMinutes == 50)
+    #expect(!FileManager.default.fileExists(atPath: url.appendingPathExtension("corrupt").path))
+    #expect(Settings().voiceEnabled == false && Settings().voiceFolder == "")
+}
+
+@Test func voiceSettingsAreReadFromTheFile() throws {
+    let (settings, _) = try loadSettings(fromJSON: #"{"voiceEnabled": true, "voiceFolder": "/Users/x/work"}"#)
+    #expect(settings.voiceEnabled == true)
+    #expect(settings.voiceFolder == "/Users/x/work")
+}
+
+@Test func voiceSettingsRoundTrip() throws {
+    let url = makeTempDirectory().appendingPathComponent("settings.json")
+    let store = FileStore(url: url, defaultValue: Settings())
+    var settings = Settings()
+    settings.voiceEnabled = true
+    settings.voiceFolder = "/Users/x/work"
+    try store.save(settings)
+    let loaded = store.load()
+    #expect(loaded == settings)
+    #expect(loaded.voiceEnabled == true && loaded.voiceFolder == "/Users/x/work")
+}
+
+/// Same as every other field: a value of the wrong type fails the decode, so the whole file is set aside as `.corrupt` and
+/// the defaults (voice off) are used. It never turns voice on by accident.
+@Test func aWrongTypedVoiceFolderIsTreatedLikeAnyOtherWrongTypedField() throws {
+    let (settings, url) = try loadSettings(fromJSON: #"{"voiceEnabled": true, "voiceFolder": 42}"#)
+    #expect(settings == Settings())
+    #expect(settings.voiceEnabled == false)
+    #expect(FileManager.default.fileExists(atPath: url.appendingPathExtension("corrupt").path))
+}

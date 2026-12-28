@@ -1,13 +1,18 @@
 # Changelog
 
+## 1.7.3
+
+- **Widgets: the Tasks card lists every task that is left**, not just the first few (when you allow titles on the lock screen).
+  A very long list scrolls inside the card so the cards never run off the screen.
+- **Widgets: the window follows its cards more reliably.** When a card grows (a long task list, lyrics opening) the window now
+  always puts itself back in its place, even when the size settles a moment late.
+
 ## 1.7.2
 
 - **Widgets on the lock screen (Tools → Widgets).** Cards now show over the Mac's lock screen: *Now playing* (with play, pause,
   skip and a *Lyrics* button), *Keep awake* (time left and a *Turn off* button), *Focus timer*, and, if you switch them on,
   *Next event*, *Tasks* and *System*. They are on by default with Now playing, Keep awake and Focus timer, and a card only
   appears when it has something to show.
-- **The Tasks card lists every task that is left,** not just the first few, when you allow titles on the lock screen. A very long
-  list scrolls inside the card, so the cards never run off the screen.
 - **Your own order and place.** Drag the cards in the settings list to put them in the order you want, and pick one of nine places
   (top, middle or bottom; left, center or right) on a small 3×3 grid. *Preview* shows the cards for a few seconds on the desktop.
 - **Lyrics are opt-in.** *Lyrics* looks the song up on lrclib.net, so it sends the title, artist, album and length of the playing

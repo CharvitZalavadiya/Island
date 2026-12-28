@@ -29,6 +29,14 @@ final class WidgetHostingView: NSHostingView<WidgetBoardView> {
         super.invalidateIntrinsicContentSize()
         onContentSizeChange?()
     }
+
+    /// The cards can reach their new size a moment after the invalidation above (SwiftUI settles on its own schedule, and a long
+    /// list of tasks takes longer), and the window may have followed them on its own, from its top edge. So the window is also told
+    /// whenever the view has laid itself out; it only moves if it is not where it belongs, which ends the exchange.
+    override func layout() {
+        super.layout()
+        onContentSizeChange?()
+    }
 }
 
 /// Shows the board in a `WidgetPanel`, over the lock screen (through `LockScreenSpace`) or as an ordinary window on the desktop.
@@ -120,6 +128,7 @@ final class WidgetWindowPresenter: WidgetPresenting {
         case 1: frame.midY - size.height / 2
         default: frame.minY + bottom
         }
-        panel.setFrame(CGRect(x: x, y: y, width: size.width, height: size.height), display: true)
+        let target = CGRect(x: x, y: y, width: size.width, height: size.height)
+        if panel.frame != target { panel.setFrame(target, display: true) }
     }
 }
